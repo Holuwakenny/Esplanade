@@ -78,6 +78,12 @@ export function sortSnags(list: SnagItem[]): SnagItem[] {
   );
 }
 
+export function computeSnagsFingerprint(list: SnagItem[]): string {
+  return list
+    .map((s) => `${s.id}:${s.updatedAt || ""}:${s.status}:${s.photos?.length || 0}`)
+    .join("|");
+}
+
 export function mergeSnagsLists(remote: SnagItem[], local: SnagItem[]): SnagItem[] {
   const pendingOps = getPendingSnagQueue();
   const pendingDeletedIds = new Set(

@@ -1,5 +1,5 @@
 // GMH Luxury Works Tracker - Service Worker
-const CACHE_NAME = 'gmh-tracker-v1';
+const CACHE_NAME = 'gmh-tracker-v2';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -41,20 +41,21 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  // Skip non-GET and chrome-extension / external cross-origin requests that shouldn't be cached
+  // Skip non-GET, non-HTTP, and cross-origin requests
   if (req.method !== 'GET') return;
   if (!url.protocol.startsWith('http')) return;
+  if (url.origin !== self.location.origin) return;
 
-  // For API endpoints, prefer network first, no offline HTML fallback
-  if (url.pathname.startsWith('/api/') || url.hostname.includes('googleapis') || url.hostname.includes('firebase')) {
-    event.respondWith(
-      fetch(req).catch(() => {
-        return new Response(JSON.stringify({ error: 'Network request failed (offline)' }), {
-          status: 503,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      })
-    );
+  // Never intercept Vite dev server modules, HMR, source files, or API endpoints
+  if (
+    url.pathname.startsWith('/@vite') ||
+    url.pathname.startsWith('/@fs') ||
+    url.pathname.startsWith('/@id') ||
+    url.pathname.startsWith('/@react-refresh') ||
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.startsWith('/api/')
+  ) {
     return;
   }
 
@@ -64,7 +65,7 @@ self.addEventListener('fetch', (event) => {
       fetch(req).catch(async () => {
         const cached = await caches.match(req);
         if (cached) return cached;
-        const indexCached = await caches.match('/index.html') || await caches.match('/');
+        const indexCached = (await caches.match('/index.html')) || (await caches.match('/'));
         if (indexCached) return indexCached;
         return new Response('Offline: Please reconnect to load fresh site data.', {
           status: 503,
@@ -75,18 +76,20 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static assets: Stale-while-revalidate strategy
+  // Static production assets: Network-first for scripts/styles, stale-while-revalidate for icons
   event.respondWith(
     caches.match(req).then((cachedResponse) => {
-      const fetchPromise = fetch(req).then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200) {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(req, responseToCache);
-          });
-        }
-        return networkResponse;
-      }).catch(() => null);
+      const fetchPromise = fetch(req)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(req, responseToCache);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(() => cachedResponse || Response.error());
 
       return cachedResponse || fetchPromise;
     })

@@ -484,6 +484,54 @@ export function mergeSitesMaps(
   return merged;
 }
 
+/**
+ * Fast O(N) structural fingerprint (omitting massive base64 image payloads)
+ * so unchanged cloud snapshots or polling ticks never trigger re-renders or localStorage thrashing.
+ */
+export function computeSitesFingerprint(sitesData: SitesMap | null | undefined): string {
+  if (!sitesData) return "empty";
+  const parts: string[] = [];
+  const siteNames = Object.keys(sitesData).sort();
+  for (const sName of siteNames) {
+    const sObj = sitesData[sName];
+    if (!sObj || typeof sObj !== "object") continue;
+    let count = 0;
+    let latestTs = 0;
+    let photoCount = 0;
+    let statusHash = 0;
+    for (const [uName, uObj] of Object.entries(sObj)) {
+      if (uName === "_plans" && uObj && typeof uObj === "object") {
+        const plans = uObj as any;
+        for (const cat of ["issuesAndChallenges", "nextDayPlan", "weeklyPlan", "monthlyPlan"]) {
+          const arr = plans[cat];
+          if (Array.isArray(arr)) {
+            count += arr.length;
+            for (const p of arr) {
+              const t = p?.updatedAt ? Date.parse(p.updatedAt) || 0 : 0;
+              if (t > latestTs) latestTs = t;
+            }
+          }
+        }
+        continue;
+      }
+      if (!uObj || typeof uObj !== "object") continue;
+      for (const items of Object.values(uObj as Record<string, any>)) {
+        if (!Array.isArray(items)) continue;
+        for (const it of items) {
+          count++;
+          const t = it?.updatedAt ? Date.parse(it.updatedAt) || 0 : 0;
+          if (t > latestTs) latestTs = t;
+          if (Array.isArray(it?.photos)) photoCount += it.photos.length;
+          if (it?.status === "Completed") statusHash += 3;
+          else if (it?.status === "In Progress") statusHash += 1;
+        }
+      }
+    }
+    parts.push(`${sName}:${count}:${latestTs}:${photoCount}:${statusHash}`);
+  }
+  return parts.join("|");
+}
+
 // Flush pending offline updates to Firestore in parallel
 export async function flushOfflineQueue(): Promise<boolean> {
   if (typeof window === "undefined" || !navigator.onLine) return false;

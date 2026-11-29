@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useRef, useMemo, startTransition } from "react";
 import {
   ListChecks,
   Sparkles,
@@ -41,6 +41,7 @@ import {
   getCachedSitesDataAsync,
   saveToLocalCache,
   mergeSitesMaps,
+  computeSitesFingerprint,
   flushOfflineQueue,
   pullLatestFromFirestore,
   trackDeletedItem,
@@ -55,6 +56,7 @@ import {
   deleteSnagFromCloud,
   flushPendingSnagQueue,
   sortSnags,
+  computeSnagsFingerprint,
 } from "./lib/snagsService";
 import {
   getCachedDailyReports,
@@ -64,6 +66,7 @@ import {
   deleteDailyReportFromCloud,
   flushPendingDailyReports,
   sortDailyReports,
+  computeDailyReportsFingerprint,
 } from "./lib/dailyReportsService";
 import { createEsplanade6Template, createEGC3Template } from "./utils/siteTemplates";
 import { isItemMatchingFilters } from "./utils/filterUtils";
@@ -145,11 +148,28 @@ export default function App() {
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
   const [snagAddTrigger, setSnagAddTrigger] = useState<number>(0);
 
+  const navigateToTab = useCallback((tab: MainViewTab) => {
+    startTransition(() => {
+      setMainViewTab(tab);
+    });
+  }, []);
+
   // Isolated Snags register & Integrated Reports state
   const [snags, setSnags] = useState<SnagItem[]>(() => getCachedSnags());
   const [dailyReports, setDailyReports] = useState<DailyReportRecord[]>(() =>
     getCachedDailyReports()
   );
+
+  // Refs & cooldowns so unchanged snapshots never trigger cache writes or main-thread re-renders
+  const sitesDataRef = useRef<SitesMap>(sitesData);
+  const sitesFingerprintRef = useRef<string>(computeSitesFingerprint(sitesData));
+  useEffect(() => {
+    sitesDataRef.current = sitesData;
+    sitesFingerprintRef.current = computeSitesFingerprint(sitesData);
+  }, [sitesData]);
+
+  const lastCloudPullAtRef = useRef<number>(0);
+  const isPullInFlightRef = useRef<boolean>(false);
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -361,6 +381,46 @@ export default function App() {
     [sitesData, persistAllSites]
   );
 
+  const applySitesIfChanged = useCallback(
+    (
+      remoteSites: SitesMap,
+      tombstones?: Record<string, number>,
+      persistCache: boolean = true
+    ) => {
+      const merged = mergeSitesMaps(remoteSites, sitesDataRef.current, tombstones);
+      const nextFp = computeSitesFingerprint(merged);
+      if (nextFp === sitesFingerprintRef.current) {
+        return;
+      }
+      sitesDataRef.current = merged;
+      sitesFingerprintRef.current = nextFp;
+      setSitesData(merged);
+      if (persistCache) {
+        saveToLocalCache(merged, false);
+      }
+    },
+    []
+  );
+
+  const applySnagsIfChanged = useCallback((nextSnags: SnagItem[]) => {
+    if (computeSnagsFingerprint(nextSnags) === computeSnagsFingerprint(snagsRef.current)) {
+      return;
+    }
+    snagsRef.current = nextSnags;
+    setSnags(nextSnags);
+  }, []);
+
+  const applyReportsIfChanged = useCallback((nextReports: DailyReportRecord[]) => {
+    if (
+      computeDailyReportsFingerprint(nextReports) ===
+      computeDailyReportsFingerprint(dailyReportsRef.current)
+    ) {
+      return;
+    }
+    dailyReportsRef.current = nextReports;
+    setDailyReports(nextReports);
+  }, []);
+
   // Fallback baseline dataset from local backend proxy (only if cloud & cache have no data)
   const fetchData = useCallback(async () => {
     try {
@@ -369,12 +429,15 @@ export default function App() {
         const json = await res.json();
         const serverData = json.data;
         if (serverData && typeof serverData === "object" && Object.keys(serverData).length > 0) {
-          setSitesData((prev) => {
-            const cached = getCachedSitesData();
-            const merged = mergeSitesMaps(cached || prev, serverData);
-            saveToLocalCache(merged);
-            return merged;
-          });
+          const cached = getCachedSitesData();
+          const merged = mergeSitesMaps(cached || sitesDataRef.current, serverData);
+          const nextFp = computeSitesFingerprint(merged);
+          if (nextFp !== sitesFingerprintRef.current) {
+            sitesDataRef.current = merged;
+            sitesFingerprintRef.current = nextFp;
+            setSitesData(merged);
+            saveToLocalCache(merged, false);
+          }
         }
       }
     } catch (e) {
@@ -382,47 +445,51 @@ export default function App() {
     }
   }, []);
 
-  // Active bidirectional pull across sites, snags, and daily reports
-  const pullAllLatestFromCloud = useCallback(async (): Promise<boolean> => {
-    if (typeof navigator !== "undefined" && !navigator.onLine) return false;
-    try {
-      await Promise.all([
-        flushOfflineQueue(),
-        flushPendingSnagQueue(),
-        flushPendingDailyReports(),
-      ]);
-
-      const [remoteSitesResult, remoteSnags, remoteReports] = await Promise.all([
-        pullLatestFromFirestore(),
-        pullLatestSnagsFromServer(),
-        pullLatestDailyReportsFromServer(),
-      ]);
-
-      if (remoteSitesResult && Object.keys(remoteSitesResult.sites).length > 0) {
-        setSitesData((prev) => {
-          const merged = mergeSitesMaps(
-            remoteSitesResult.sites,
-            prev,
-            remoteSitesResult.tombstones
-          );
-          saveToLocalCache(merged);
-          return merged;
-        });
+  // Active bidirectional pull across sites, snags, and daily reports (throttled for automatic pulls)
+  const pullAllLatestFromCloud = useCallback(
+    async (force: boolean = false): Promise<boolean> => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return false;
+      const now = Date.now();
+      if (!force && (isPullInFlightRef.current || now - lastCloudPullAtRef.current < 10000)) {
+        return true;
       }
+      isPullInFlightRef.current = true;
+      lastCloudPullAtRef.current = now;
 
-      if (remoteSnags) {
-        setSnags(remoteSnags);
-      }
-      if (remoteReports) {
-        setDailyReports(remoteReports);
-      }
+      try {
+        await Promise.all([
+          flushOfflineQueue(),
+          flushPendingSnagQueue(),
+          flushPendingDailyReports(),
+        ]);
 
-      return Boolean(remoteSitesResult && Object.keys(remoteSitesResult.sites).length > 0);
-    } catch (err) {
-      console.warn("[ActiveSync] Pull warning:", err);
-      return false;
-    }
-  }, []);
+        const [remoteSitesResult, remoteSnags, remoteReports] = await Promise.all([
+          pullLatestFromFirestore(),
+          pullLatestSnagsFromServer(),
+          pullLatestDailyReportsFromServer(),
+        ]);
+
+        if (remoteSitesResult && Object.keys(remoteSitesResult.sites).length > 0) {
+          applySitesIfChanged(remoteSitesResult.sites, remoteSitesResult.tombstones, true);
+        }
+
+        if (remoteSnags) {
+          applySnagsIfChanged(remoteSnags);
+        }
+        if (remoteReports) {
+          applyReportsIfChanged(remoteReports);
+        }
+
+        return Boolean(remoteSitesResult && Object.keys(remoteSitesResult.sites).length > 0);
+      } catch (err) {
+        console.warn("[ActiveSync] Pull warning:", err);
+        return false;
+      } finally {
+        isPullInFlightRef.current = false;
+      }
+    },
+    [applyReportsIfChanged, applySitesIfChanged, applySnagsIfChanged]
+  );
 
   // Initial load, active mobile/desktop pull, & real-time Firestore subscriptions (runs ONCE on mount)
   useEffect(() => {
@@ -433,10 +500,10 @@ export default function App() {
     (async () => {
       const idbCached = await getCachedSitesDataAsync();
       if (isMounted && idbCached && Object.keys(idbCached).length > 0) {
-        setSitesData((prev) => mergeSitesMaps(idbCached, prev));
+        applySitesIfChanged(idbCached, undefined, false);
       }
 
-      const hadRemote = await pullAllLatestFromCloud();
+      const hadRemote = await pullAllLatestFromCloud(true);
       if (isMounted && !hadRemote && (!idbCached || Object.keys(idbCached).length === 0)) {
         await fetchData();
       }
@@ -445,24 +512,28 @@ export default function App() {
     // Real-time bidirectional subscriptions across mobile and desktop
     const unsubscribeData = subscribeToFirestore((cloudSites, tombstones) => {
       if (cloudSites && Object.keys(cloudSites).length > 0) {
-        setSitesData((prev) => {
-          const merged = mergeSitesMaps(cloudSites, prev, tombstones);
-          saveToLocalCache(merged);
-          return merged;
-        });
+        applySitesIfChanged(cloudSites, tombstones, true);
       }
     });
 
     const unsubscribeSnags = subscribeToSnags((latestSnags) => {
-      setSnags(latestSnags);
+      applySnagsIfChanged(latestSnags);
     });
 
     const unsubscribeDailyReports = subscribeToDailyReports((latestReports) => {
-      setDailyReports(latestReports);
+      applyReportsIfChanged(latestReports);
     });
 
     const unsubscribeStatus = subscribeSyncStatus((st) => {
-      setSyncStatus(st);
+      setSyncStatus((prev) =>
+        prev.isOnline === st.isOnline &&
+        prev.hasPendingSync === st.hasPendingSync &&
+        prev.isSyncing === st.isSyncing &&
+        prev.lastSyncedAt === st.lastSyncedAt &&
+        prev.lastRemoteSyncAt === st.lastRemoteSyncAt
+          ? prev
+          : st
+      );
     });
 
     // Active mobile/desktop wake-up sync listeners
@@ -472,11 +543,11 @@ export default function App() {
         flushPendingSnagQueue();
         flushPendingDailyReports();
       } else if (document.visibilityState === "visible") {
-        pullAllLatestFromCloud();
+        pullAllLatestFromCloud(false);
       }
     };
     const handleWindowFocus = () => {
-      pullAllLatestFromCloud();
+      pullAllLatestFromCloud(false);
     };
 
     window.addEventListener("visibilitychange", handleVisibilityChange);
@@ -484,7 +555,7 @@ export default function App() {
     window.addEventListener("focus", handleWindowFocus);
     window.addEventListener("online", handleWindowFocus);
 
-    // Active 15-second background sync heartbeat while tab is open & visible
+    // Active 20-second background sync heartbeat while tab is open & visible
     const activeHeartbeat = setInterval(() => {
       if (
         typeof document !== "undefined" &&
@@ -492,9 +563,9 @@ export default function App() {
         typeof navigator !== "undefined" &&
         navigator.onLine
       ) {
-        pullAllLatestFromCloud();
+        pullAllLatestFromCloud(false);
       }
-    }, 15000);
+    }, 20000);
 
     return () => {
       isMounted = false;
@@ -508,7 +579,13 @@ export default function App() {
       window.removeEventListener("focus", handleWindowFocus);
       window.removeEventListener("online", handleWindowFocus);
     };
-  }, [fetchData, pullAllLatestFromCloud]);
+  }, [
+    applyReportsIfChanged,
+    applySitesIfChanged,
+    applySnagsIfChanged,
+    fetchData,
+    pullAllLatestFromCloud,
+  ]);
 
   // Update summary when active site, sitesData, or filters change
   useEffect(() => {
@@ -520,7 +597,7 @@ export default function App() {
     setIsSyncing(true);
     try {
       const ok = await syncToFirestore(sitesData);
-      await pullAllLatestFromCloud();
+      await pullAllLatestFromCloud(true);
       if (ok) {
         showToast("Live Sync Complete — Mobile & Desktop updated ☁️", "success");
       } else {
@@ -1310,76 +1387,78 @@ export default function App() {
     window.print();
   };
 
-  // Extract list of all units, floors, trades for active or all filtered sites
-  const allSitesList = Object.keys(sitesData).length > 0 ? Object.keys(sitesData) : [currentSite];
+  // Extract memoized list of all units, floors, trades for active or all filtered sites
+  const allSitesList = useMemo(
+    () => (Object.keys(sitesData).length > 0 ? Object.keys(sitesData) : [currentSite]),
+    [sitesData, currentSite]
+  );
 
-  const sitesToInspect =
-    filters.sites && filters.sites.length > 0
-      ? filters.sites.map((s) => sitesData[s]).filter(Boolean)
-      : filters.site === "all"
-      ? Object.values(sitesData)
-      : [sitesData[filters.site] || sitesData[currentSite] || {}];
+  const { unitsList, floorsList, tradesList } = useMemo(() => {
+    const sitesToInspect =
+      filters.sites && filters.sites.length > 0
+        ? filters.sites.map((s) => sitesData[s]).filter(Boolean)
+        : filters.site === "all"
+        ? Object.values(sitesData)
+        : [sitesData[filters.site] || sitesData[currentSite] || {}];
 
-  const unitsSet = new Set<string>();
-  sitesToInspect.forEach((sData) => {
-    if (sData) Object.keys(sData).forEach((u) => unitsSet.add(u));
-  });
-  const unitsList = Array.from(unitsSet).sort((a, b) => {
-    const numA = parseInt(a.replace(/\D/g, ""), 10);
-    const numB = parseInt(b.replace(/\D/g, ""), 10);
-    if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
-    return a.localeCompare(b);
-  });
+    const unitsSet = new Set<string>();
+    const floorsSet = new Set<string>();
+    const tradesSet = new Set<string>();
 
-  const floorsSet = new Set<string>();
-  sitesToInspect.forEach((sData) => {
-    if (sData) {
-      Object.values(sData).forEach((unitFloors) => {
-        Object.keys(unitFloors).forEach((fl) => {
+    sitesToInspect.forEach((sData) => {
+      if (!sData) return;
+      Object.entries(sData).forEach(([uName, unitFloors]) => {
+        if (uName.startsWith("_")) return;
+        unitsSet.add(uName);
+        if (!unitFloors || typeof unitFloors !== "object") return;
+        Object.entries(unitFloors).forEach(([fl, items]) => {
           if (fl) floorsSet.add(fl);
+          if (Array.isArray(items)) {
+            items.forEach((item) => {
+              if (item?.trade) tradesSet.add(item.trade);
+            });
+          }
         });
       });
-    }
-  });
+    });
 
-  const STANDARD_FLOOR_ORDER = [
-    "Ground Floor",
-    "First Floor",
-    "Second Floor",
-    "Third Floor",
-    "Fourth Floor",
-    "Fifth Floor",
-    "Sixth Floor",
-    "Seventh Floor",
-    "Eighth Floor",
-    "General",
-  ];
+    const STANDARD_FLOOR_ORDER = [
+      "Ground Floor",
+      "First Floor",
+      "Second Floor",
+      "Third Floor",
+      "Fourth Floor",
+      "Fifth Floor",
+      "Sixth Floor",
+      "Seventh Floor",
+      "Eighth Floor",
+      "General",
+    ];
 
-  const floorsList = Array.from(floorsSet).sort((a, b) => {
-    const idxA = STANDARD_FLOOR_ORDER.indexOf(a);
-    const idxB = STANDARD_FLOOR_ORDER.indexOf(b);
-    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-    if (idxA !== -1) return -1;
-    if (idxB !== -1) return 1;
-    return a.localeCompare(b);
-  });
+    const uList = Array.from(unitsSet).sort((a, b) => {
+      const numA = parseInt(a.replace(/\D/g, ""), 10);
+      const numB = parseInt(b.replace(/\D/g, ""), 10);
+      if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
+      return a.localeCompare(b);
+    });
 
-  const tradesSet = new Set<string>();
-  sitesToInspect.forEach((sData) => {
-    if (sData) {
-      Object.values(sData).forEach((unit) => {
-        Object.values(unit).forEach((items) => {
-          items.forEach((item) => {
-            if (item.trade) tradesSet.add(item.trade);
-          });
-        });
-      });
-    }
-  });
-  const tradesList = Array.from(tradesSet).sort();
+    const fList = Array.from(floorsSet).sort((a, b) => {
+      const idxA = STANDARD_FLOOR_ORDER.indexOf(a);
+      const idxB = STANDARD_FLOOR_ORDER.indexOf(b);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return a.localeCompare(b);
+    });
 
-  const currentSitePlans = getSitePlans(sitesData, currentSite);
-  const pendingPlansCounts = countPendingPlans(currentSitePlans);
+    const tList = Array.from(tradesSet).sort();
+    return { unitsList: uList, floorsList: fList, tradesList: tList };
+  }, [sitesData, filters.sites, filters.site, currentSite]);
+
+  const pendingPlansCounts = useMemo(
+    () => countPendingPlans(getSitePlans(sitesData, currentSite)),
+    [sitesData, currentSite]
+  );
 
   // Total count of photos across dataset for header and tabs
   const totalPhotosCount = useMemo(() => {
@@ -1429,7 +1508,7 @@ export default function App() {
         openSnagsCount={openSnagsCount}
         totalPhotosCount={totalPhotosCount}
         overallPct={summary.overallPct}
-        onSelectViewTab={setMainViewTab}
+        onSelectViewTab={navigateToTab}
         onSelectSite={handleSelectSite}
         onSelectSites={(selectedSites) => {
           handleFilterChange("sites", selectedSites);
@@ -1460,17 +1539,17 @@ export default function App() {
               onOpenTradeAnalytics={() => setIsTradeModalOpen(true)}
               onOpenReports={() => {
                 setReportInitialPeriod("weekly");
-                setMainViewTab("daily");
+                navigateToTab("daily");
               }}
               onOpenQuickDaily={() => {
                 setReportInitialPeriod("daily");
-                setMainViewTab("daily");
+                navigateToTab("daily");
               }}
               onOpenExecutiveSummary={() => setIsExecutiveSummaryOpen(true)}
               onOpenStorageOptions={() => setIsStorageModalOpen(true)}
               onOpenPdfExport={() => setIsPdfModalOpen(true)}
               onOpenMobileInstall={() => setIsMobileInstallModalOpen(true)}
-              onOpenPicturesView={() => setMainViewTab("photos")}
+              onOpenPicturesView={() => navigateToTab("photos")}
               onExportCsv={handleExportCsv}
               onPrint={handlePrint}
               onReset={handleReset}
@@ -1556,17 +1635,17 @@ export default function App() {
               onOpenTradeAnalytics={() => setIsTradeModalOpen(true)}
               onOpenReports={() => {
                 setReportInitialPeriod("weekly");
-                setMainViewTab("daily");
+                navigateToTab("daily");
               }}
               onOpenQuickDaily={() => {
                 setReportInitialPeriod("daily");
-                setMainViewTab("daily");
+                navigateToTab("daily");
               }}
               onOpenExecutiveSummary={() => setIsExecutiveSummaryOpen(true)}
               onOpenStorageOptions={() => setIsStorageModalOpen(true)}
               onOpenPdfExport={() => setIsPdfModalOpen(true)}
               onOpenMobileInstall={() => setIsMobileInstallModalOpen(true)}
-              onOpenPicturesView={() => setMainViewTab("photos")}
+              onOpenPicturesView={() => navigateToTab("photos")}
               onExportCsv={handleExportCsv}
               onPrint={handlePrint}
               onReset={handleReset}
@@ -1610,7 +1689,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setMainViewTab("photos");
+                  navigateToTab("photos");
                   setIsMobileMoreOpen(false);
                 }}
                 className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px] ${
@@ -1626,7 +1705,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setMainViewTab("plans");
+                  navigateToTab("plans");
                   setIsMobileMoreOpen(false);
                 }}
                 className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px] ${
@@ -1642,7 +1721,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setMainViewTab("pace");
+                  navigateToTab("pace");
                   setIsMobileMoreOpen(false);
                 }}
                 className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px] ${
@@ -1699,7 +1778,7 @@ export default function App() {
       <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B1528]/95 backdrop-blur-md border-t border-slate-800 px-2 py-2 flex items-center justify-around text-slate-400 print:hidden shadow-2xl safe-area-bottom">
         <button
           type="button"
-          onClick={() => setMainViewTab("works")}
+          onClick={() => navigateToTab("works")}
           className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer min-w-[54px] ${
             mainViewTab === "works" ? "text-indigo-400 font-black" : "hover:text-slate-200"
           }`}
@@ -1710,7 +1789,7 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setMainViewTab("snags")}
+          onClick={() => navigateToTab("snags")}
           className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer relative min-w-[54px] ${
             mainViewTab === "snags" ? "text-rose-400 font-black" : "hover:text-slate-200"
           }`}
@@ -1742,7 +1821,7 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setMainViewTab("daily")}
+          onClick={() => navigateToTab("daily")}
           className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer min-w-[54px] ${
             mainViewTab === "daily" ? "text-[#D4AF37] font-black" : "hover:text-slate-200"
           }`}

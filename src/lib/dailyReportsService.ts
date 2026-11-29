@@ -65,6 +65,15 @@ export function sortDailyReports(list: DailyReportRecord[]): DailyReportRecord[]
   });
 }
 
+export function computeDailyReportsFingerprint(list: DailyReportRecord[]): string {
+  return list
+    .map(
+      (r) =>
+        `${r.id}:${r.updatedAt || ""}:${r.entries?.length || 0}:${r.photos?.length || 0}`
+    )
+    .join("|");
+}
+
 export function mergeDailyReports(
   remote: DailyReportRecord[],
   local: DailyReportRecord[]

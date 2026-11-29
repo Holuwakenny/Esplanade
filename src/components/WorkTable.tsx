@@ -338,6 +338,40 @@ export const WorkTable: React.FC<WorkTableProps> = ({
   // Track open comment modal/popover row key
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
 
+  // Viewport detection so ONLY desktop table OR ONLY mobile cards mount into React DOM (halving DOM size)
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    return window.matchMedia("(min-width: 768px)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = () => setIsDesktopViewport(mq.matches);
+    setIsDesktopViewport(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Per-site row display cap so switching to Works or All Sites renders instantaneously
+  const DEFAULT_ROWS_PER_SITE = 25;
+  const [siteRowLimits, setSiteRowLimits] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    setSiteRowLimits({});
+  }, [
+    filters.site,
+    filters.sites?.join(","),
+    filters.unit,
+    filters.floor,
+    filters.status,
+    filters.trade,
+    filters.priority,
+    filters.search,
+    filters.dateFilter,
+    filters.sortBy,
+  ]);
+
   // Multi-select state
   const [selectedItems, setSelectedItems] = useState<Record<string, SelectedItemTarget>>({});
   const [isMultiSelectMode, setIsMultiSelectMode] = useState<boolean>(false);
@@ -621,6 +655,10 @@ export const WorkTable: React.FC<WorkTableProps> = ({
         const isSiteAllSelected = flatRows.length > 0 && siteSelectedCount === flatRows.length;
         const isSiteSomeSelected = siteSelectedCount > 0 && siteSelectedCount < flatRows.length;
 
+        const rowLimit = siteRowLimits[siteName] || DEFAULT_ROWS_PER_SITE;
+        const visibleRows = flatRows.slice(0, rowLimit);
+        const hasMoreRows = flatRows.length > rowLimit;
+
         return (
           <div key={siteName} className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
             {/* Header Bar for Site Category */}
@@ -771,7 +809,8 @@ export const WorkTable: React.FC<WorkTableProps> = ({
             )}
 
             {/* DESKTOP TABLE VIEW (md and up) */}
-            <div className="hidden md:block overflow-x-auto">
+            {isDesktopViewport && (
+            <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse min-w-[1050px] text-xs">
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold uppercase tracking-wider text-[11px]">
@@ -823,7 +862,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    flatRows.map((flat, idx) => {
+                    visibleRows.map((flat, idx) => {
                       const { siteName: currentSite, unitName, floorName, realIndex, item } = flat;
                       const floorOptions = Array.from(new Set([...DEFAULT_FLOORS, floorName]));
                       const rowKey = `${currentSite}-${unitName}-${floorName}-${realIndex}`;
@@ -1209,9 +1248,11 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                 </tbody>
               </table>
             </div>
+            )}
 
             {/* MOBILE CARD VIEW (sm and below) */}
-            <div className="block md:hidden p-3 space-y-3 bg-slate-50/60">
+            {!isDesktopViewport && (
+            <div className="p-3 space-y-3 bg-slate-50/60">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-slate-700">
@@ -1252,7 +1293,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                   <p className="text-xs text-slate-400 mt-1">Try resetting filters or adding a row.</p>
                 </div>
               ) : (
-                flatRows.map((flat, idx) => {
+                visibleRows.map((flat, idx) => {
                   const { siteName: currentSite, unitName, floorName, realIndex, item } = flat;
                   const rowKey = `m-${currentSite}-${unitName}-${floorName}-${realIndex}`;
                   const isEditingNote = editingNoteKey === rowKey;
@@ -1585,6 +1626,43 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                 })
               )}
             </div>
+            )}
+
+            {/* Pagination Footer for Long Work Lists */}
+            {hasMoreRows && (
+              <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500 font-medium">
+                  Showing <strong className="text-slate-900">{visibleRows.length}</strong> of{" "}
+                  <strong className="text-slate-900">{flatRows.length}</strong> items in {siteName}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSiteRowLimits((prev) => ({
+                        ...prev,
+                        [siteName]: rowLimit + 25,
+                      }))
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold cursor-pointer"
+                  >
+                    Show 25 More
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSiteRowLimits((prev) => ({
+                        ...prev,
+                        [siteName]: flatRows.length,
+                      }))
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-bold cursor-pointer"
+                  >
+                    Show All ({flatRows.length})
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         );
       })}
