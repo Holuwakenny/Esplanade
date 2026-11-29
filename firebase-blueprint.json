@@ -13,6 +13,7 @@
         "status": { "type": "string", "enum": ["Pending", "In Progress", "Completed"] },
         "priority": { "type": "string", "enum": ["Low", "Medium", "High", "Critical"] },
         "notes": { "type": "string", "maxLength": 2000 },
+        "photos": { "type": "array" },
         "updatedAt": { "type": "string" }
       },
       "required": ["unit", "floor", "area", "work", "trade", "status"]
@@ -57,20 +58,24 @@
     },
     "dailyReportRecord": {
       "title": "Daily Report Record",
-      "description": "Simplified daily site report synced across mobile and desktop",
+      "description": "Integrated daily, weekly, and monthly site report with per-task photos synced across mobile and desktop",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "siteName": { "type": "string", "maxLength": 200 },
+        "selectedSites": { "type": "array" },
+        "reportPeriod": { "type": "string", "enum": ["daily", "weekly", "monthly"] },
         "date": { "type": "string", "maxLength": 20 },
         "weather": { "type": "string", "enum": ["Sunny", "Cloudy", "Rainy", "Windy"] },
         "preparedBy": { "type": "string", "maxLength": 200 },
         "totalWorkers": { "type": "number" },
         "entries": { "type": "array" },
-        "challenges": { "type": "string", "maxLength": 4000 },
-        "nextDayPlan": { "type": "string", "maxLength": 4000 },
+        "challenges": { "type": "string", "maxLength": 6000 },
+        "nextDayPlan": { "type": "string", "maxLength": 6000 },
         "photos": { "type": "array" },
         "photoCaptions": { "type": "array" },
+        "includeScopeSummary": { "type": "boolean" },
+        "includePlans": { "type": "boolean" },
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       },

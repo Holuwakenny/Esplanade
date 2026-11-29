@@ -130,63 +130,56 @@ export const Header: React.FC<HeaderProps> = ({
   const navItems: Array<{
     id: MainViewTab;
     label: string;
-    shortLabel: string;
     icon: React.FC<{ className?: string }>;
-    badge?: string | number;
-    badgeTone?: string;
+    counter?: string | number;
+    counterAlert?: boolean;
   }> = [
     {
       id: "works",
       label: "Works",
-      shortLabel: "Works",
       icon: ListChecks,
-      badge: totalWorksCount,
+      counter: totalWorksCount,
     },
     {
       id: "snags",
-      label: "Snags & PDF",
-      shortLabel: "Snags",
+      label: "Snags",
       icon: AlertOctagon,
-      badge: openSnagsCount > 0 ? openSnagsCount : undefined,
-      badgeTone: "bg-rose-500/20 text-rose-300",
+      counter: openSnagsCount > 0 ? openSnagsCount : undefined,
+      counterAlert: openSnagsCount > 0,
     },
     {
       id: "daily",
-      label: "Daily Report",
-      shortLabel: "Daily",
+      label: "Reports",
       icon: FileText,
     },
     {
       id: "photos",
       label: "Pictures",
-      shortLabel: "Pictures",
       icon: Camera,
-      badge: totalPhotosCount > 0 ? totalPhotosCount : undefined,
+      counter: totalPhotosCount > 0 ? totalPhotosCount : undefined,
     },
     {
       id: "plans",
-      label: "Action Plans",
-      shortLabel: "Plans",
+      label: "Plans",
       icon: Sparkles,
-      badge: pendingPlansCount > 0 ? pendingPlansCount : undefined,
+      counter: pendingPlansCount > 0 ? pendingPlansCount : undefined,
     },
     {
       id: "pace",
       label: "Pace",
-      shortLabel: "Pace",
       icon: TrendingUp,
-      badge: `${overallPct}%`,
+      counter: `${overallPct}%`,
     },
   ];
 
   return (
-    <header className="bg-slate-900 text-white sticky top-0 z-30 border-b border-slate-800 print:hidden">
-      {/* Row 1: Compact Brand, Multi-Site Selector & Active Sync */}
+    <header className="bg-[#0B1528] text-white sticky top-0 z-30 border-b border-slate-800/80 print:hidden">
+      {/* Row 1: Compact Brand, Multi-Site Selector & Live Sync */}
       <div className="px-3 sm:px-6 py-2.5">
         <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-3">
-          {/* Left: Logo + Multi-Site Selector */}
-          <div className="flex items-center gap-2.5 min-w-0">
-            <GmhLogo className="h-8 sm:h-9 w-14 sm:w-16 border border-[#D4AF37]/50 hidden xs:inline-block shrink-0" />
+          {/* Left: Brand & Site Scope Selector */}
+          <div className="flex items-center gap-3 min-w-0">
+            <GmhLogo className="h-8 w-14 border border-[#D4AF37]/40 hidden xs:inline-block shrink-0" />
             <div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white shrink-0 xs:hidden">
               <Building2 className="w-4 h-4" />
             </div>
@@ -195,7 +188,7 @@ export const Header: React.FC<HeaderProps> = ({
               <button
                 type="button"
                 onClick={() => setIsSiteDropdownOpen((prev) => !prev)}
-                className="bg-slate-800 hover:bg-slate-700/90 text-white font-bold text-sm sm:text-base pr-8 pl-3 py-1.5 rounded-xl border border-slate-700 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/60 cursor-pointer transition-colors max-w-[190px] xs:max-w-[260px] sm:max-w-[340px] flex items-center gap-2 text-left min-h-[40px]"
+                className="bg-slate-800/80 hover:bg-slate-800 text-white font-semibold text-sm pr-8 pl-3 py-1.5 rounded-xl border border-slate-700/80 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/60 cursor-pointer transition-colors max-w-[200px] xs:max-w-[270px] sm:max-w-[340px] flex items-center gap-2 text-left min-h-[38px]"
                 title="Select one or multiple construction sites"
               >
                 <span className="truncate">
@@ -213,7 +206,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
 
               {isSiteDropdownOpen && (
-                <div className="absolute top-full left-0 mt-2 w-80 max-w-[calc(100vw-24px)] bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-3 z-50">
+                <div className="absolute top-full left-0 mt-2 w-80 max-w-[calc(100vw-24px)] bg-[#0F1B33] border border-slate-700 rounded-2xl shadow-2xl p-3 z-50">
                   <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800 text-xs">
                     <span className="font-bold text-slate-200 flex items-center gap-1.5">
                       <Building className="w-3.5 h-3.5 text-[#D4AF37]" />
@@ -222,7 +215,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <button
                       type="button"
                       onClick={handleSelectAllSites}
-                      className="text-indigo-400 hover:text-indigo-300 font-bold cursor-pointer"
+                      className="text-indigo-400 hover:text-indigo-300 font-semibold cursor-pointer"
                     >
                       All Sites
                     </button>
@@ -256,7 +249,7 @@ export const Header: React.FC<HeaderProps> = ({
                       onClick={handleSelectAllSites}
                       className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs sm:text-sm cursor-pointer select-none min-h-[40px] ${
                         isAllSites
-                          ? "bg-indigo-950/70 text-indigo-200 font-bold border border-indigo-500/40"
+                          ? "bg-indigo-950/70 text-indigo-200 font-semibold border border-indigo-500/40"
                           : "text-slate-300 hover:bg-slate-800"
                       }`}
                     >
@@ -270,9 +263,9 @@ export const Header: React.FC<HeaderProps> = ({
                         >
                           {isAllSites && <Check className="w-3 h-3 stroke-[3]" />}
                         </div>
-                        <span className="truncate">All Sites (All Active Projects)</span>
+                        <span className="truncate">All Active Projects</span>
                       </div>
-                      <span className="text-[11px] font-mono text-slate-400">{allSites.length}</span>
+                      <span className="text-[11px] font-mono text-slate-400 tabular-nums">{allSites.length}</span>
                     </div>
 
                     {filteredSites.map((site) => {
@@ -283,7 +276,7 @@ export const Header: React.FC<HeaderProps> = ({
                           onClick={() => handleToggleSite(site)}
                           className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs sm:text-sm cursor-pointer select-none min-h-[40px] ${
                             isChecked
-                              ? "bg-slate-800 text-white font-bold"
+                              ? "bg-slate-800 text-white font-semibold"
                               : "text-slate-300 hover:bg-slate-800/60"
                           }`}
                         >
@@ -333,26 +326,25 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Right: Live Active Sync Status & Essential Actions */}
+          {/* Right: Quiet Sync Status & Sites / Mobile Shortcut */}
           <div className="flex items-center gap-2 shrink-0 text-xs">
-            {/* Live Sync Indicator + 1-Tap Force Sync */}
             <button
               type="button"
               onClick={onManualSync}
               disabled={isSyncing}
               title={
                 !isOnline
-                  ? "Device offline — edits saved locally and queued to sync automatically"
+                  ? "Device offline — queued to sync automatically"
                   : lastSyncTimeLabel
-                  ? `Active cloud sync · Last updated at ${lastSyncTimeLabel}. Tap to refresh.`
-                  : "Tap to sync latest updates across mobile and desktop"
+                  ? `Cloud sync active (${lastSyncTimeLabel}). Tap to refresh.`
+                  : "Tap to sync across mobile and desktop"
               }
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[38px] border ${
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-semibold transition-colors cursor-pointer whitespace-nowrap min-h-[36px] border ${
                 !isOnline
-                  ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                  ? "bg-amber-500/10 text-amber-300 border-amber-500/30"
                   : isSyncing || hasPending
-                  ? "bg-sky-500/20 text-sky-200 border-sky-400/40"
-                  : "bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/30"
+                  ? "bg-sky-500/15 text-sky-200 border-sky-400/30"
+                  : "bg-slate-800/80 hover:bg-slate-800 text-emerald-300 border-slate-700/80"
               }`}
             >
               {!isOnline ? (
@@ -362,7 +354,7 @@ export const Header: React.FC<HeaderProps> = ({
               ) : (
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden sm:inline tabular-nums">
                 {!isOnline
                   ? "Offline"
                   : isSyncing
@@ -371,43 +363,43 @@ export const Header: React.FC<HeaderProps> = ({
                   ? "Pending Sync"
                   : lastSyncTimeLabel
                   ? `Synced · ${lastSyncTimeLabel}`
-                  : "Live Synced"}
+                  : "Synced"}
               </span>
               <span className="sm:hidden">
-                {!isOnline ? "Offline" : isSyncing ? "Sync..." : "Sync"}
+                {!isOnline ? "Offline" : isSyncing ? "..." : "Sync"}
               </span>
             </button>
 
             <button
               type="button"
               onClick={onOpenManageSites}
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold cursor-pointer min-h-[38px] whitespace-nowrap"
+              className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/70 text-slate-300 font-medium cursor-pointer min-h-[36px] whitespace-nowrap"
               title="Manage construction sites"
             >
               <Building className="w-3.5 h-3.5 text-slate-400" />
-              <span>Sites ({allSites.length})</span>
+              <span className="tabular-nums">Sites ({allSites.length})</span>
             </button>
 
             {onOpenMobileInstall && (
               <button
                 type="button"
                 onClick={onOpenMobileInstall}
-                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold cursor-pointer min-h-[38px] whitespace-nowrap"
+                className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/70 text-slate-300 font-medium cursor-pointer min-h-[36px] whitespace-nowrap"
                 title="Install mobile shortcut"
               >
                 <Smartphone className="w-3.5 h-3.5 text-[#D4AF37]" />
-                <span className="hidden md:inline">Mobile App</span>
+                <span className="hidden md:inline">Mobile</span>
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* Row 2: Single Unified Desktop Navigation Strip (No Duplication!) */}
+      {/* Row 2: Architectural Underline Navigation (Desktop) */}
       {onSelectViewTab && (
-        <div className="bg-slate-950/90 border-t border-slate-800/80 px-3 sm:px-6 py-1.5 hidden sm:block">
+        <div className="bg-[#091222] border-t border-slate-800/80 px-3 sm:px-6 hidden sm:block">
           <div className="max-w-[1400px] mx-auto flex items-center justify-between gap-4">
-            <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            <nav className="flex items-center gap-5 overflow-x-auto no-scrollbar">
               {navItems.map((tab) => {
                 const Icon = tab.icon;
                 const active = mainViewTab === tab.id;
@@ -416,23 +408,29 @@ export const Header: React.FC<HeaderProps> = ({
                     key={tab.id}
                     type="button"
                     onClick={() => onSelectViewTab(tab.id)}
-                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[38px] ${
+                    className={`py-2.5 text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 border-b-2 ${
                       active
-                        ? "bg-indigo-600 text-white"
-                        : "text-slate-300 hover:text-white hover:bg-slate-800/80"
+                        ? "border-[#D4AF37] text-white"
+                        : "border-transparent text-slate-400 hover:text-slate-200"
                     }`}
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? "text-white" : "text-slate-400"}`} />
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? "text-[#D4AF37]" : "text-slate-500"
+                      }`}
+                    />
                     <span>{tab.label}</span>
-                    {tab.badge !== undefined && (
+                    {tab.counter !== undefined && (
                       <span
-                        className={`text-[11px] font-mono font-bold tabular-nums px-1.5 py-0.2 rounded-md ${
-                          active
-                            ? "bg-white/20 text-white"
-                            : tab.badgeTone || "bg-slate-800 text-slate-300"
+                        className={`text-xs font-mono tabular-nums ${
+                          tab.counterAlert
+                            ? "text-rose-400 font-bold"
+                            : active
+                            ? "text-slate-300"
+                            : "text-slate-500"
                         }`}
                       >
-                        {tab.badge}
+                        {tab.counter}
                       </span>
                     )}
                   </button>
@@ -442,13 +440,13 @@ export const Header: React.FC<HeaderProps> = ({
 
             <div className="hidden lg:block text-xs text-slate-400 truncate max-w-xs">
               Scope:{" "}
-              <strong className="text-slate-200">
+              <span className="text-slate-200 font-medium">
                 {isAllSites
                   ? "All Sites"
                   : activeSelectedSites.length === 1
                   ? activeSelectedSites[0]
                   : `${activeSelectedSites.length} Sites`}
-              </strong>
+              </span>
             </div>
           </div>
         </div>

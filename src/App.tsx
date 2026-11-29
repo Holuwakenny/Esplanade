@@ -26,7 +26,6 @@ import { AddWorkModal } from "./components/AddWorkModal";
 import { TradeAnalyticsModal } from "./components/TradeAnalyticsModal";
 import { ManageUnitsModal } from "./components/ManageUnitsModal";
 import { ManageSitesModal } from "./components/ManageSitesModal";
-import { ReportsModal } from "./components/ReportsModal";
 import { ExecutiveSummaryModal } from "./components/ExecutiveSummaryModal";
 import { StorageOptionsModal } from "./components/StorageOptionsModal";
 import { PhotoModal } from "./components/PhotoModal";
@@ -80,6 +79,7 @@ import {
   SiteStat,
   SnagItem,
   DailyReportRecord,
+  ReportPeriodType,
   MainViewTab,
 } from "./types";
 
@@ -141,10 +141,11 @@ export default function App() {
 
   // Main active tab ("works", "snags", "daily", "photos", "plans", or "pace")
   const [mainViewTab, setMainViewTab] = useState<MainViewTab>("works");
+  const [reportInitialPeriod, setReportInitialPeriod] = useState<ReportPeriodType>("daily");
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
   const [snagAddTrigger, setSnagAddTrigger] = useState<number>(0);
 
-  // Isolated Snags register & Simplified Daily Reports state
+  // Isolated Snags register & Integrated Reports state
   const [snags, setSnags] = useState<SnagItem[]>(() => getCachedSnags());
   const [dailyReports, setDailyReports] = useState<DailyReportRecord[]>(() =>
     getCachedDailyReports()
@@ -155,7 +156,6 @@ export default function App() {
   const [isManageUnitsModalOpen, setIsManageUnitsModalOpen] = useState(false);
   const [isManageSitesModalOpen, setIsManageSitesModalOpen] = useState(false);
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false);
-  const [isReportsModalOpen, setIsReportsModalOpen] = useState(false);
   const [isExecutiveSummaryOpen, setIsExecutiveSummaryOpen] = useState(false);
   const [isStorageModalOpen, setIsStorageModalOpen] = useState(false);
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
@@ -775,7 +775,7 @@ export default function App() {
     });
   };
 
-  // Add work item to specific site
+  // Add work item to specific site (with optional attached task photos)
   const handleAddWork = (
     siteName: string,
     unit: string,
@@ -785,7 +785,8 @@ export default function App() {
     trade: string,
     status: WorkStatus,
     priority: WorkPriority,
-    notes: string
+    notes: string,
+    photos?: string[]
   ) => {
     const newItem: WorkItem = {
       id: `item-${Date.now()}`,
@@ -795,6 +796,7 @@ export default function App() {
       status,
       priority,
       notes,
+      photos: photos && photos.length > 0 ? photos : undefined,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1413,7 +1415,7 @@ export default function App() {
       : [];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-screen bg-[#F8FAFC] text-slate-800 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
       {/* Unified Header & Desktop Navigation */}
       <Header
         currentSite={currentSite}
@@ -1440,7 +1442,7 @@ export default function App() {
       {/* Main Container */}
       <main
         className={`flex-1 max-w-[1400px] w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-5 pb-24 sm:pb-10 ${
-          isReportsModalOpen || isPdfModalOpen ? "print:hidden" : ""
+          isPdfModalOpen ? "print:hidden" : ""
         }`}
       >
         {mainViewTab === "works" ? (
@@ -1456,8 +1458,14 @@ export default function App() {
               onOpenManageSites={() => setIsManageSitesModalOpen(true)}
               onOpenManageUnits={() => setIsManageUnitsModalOpen(true)}
               onOpenTradeAnalytics={() => setIsTradeModalOpen(true)}
-              onOpenReports={() => setIsReportsModalOpen(true)}
-              onOpenQuickDaily={() => setMainViewTab("daily")}
+              onOpenReports={() => {
+                setReportInitialPeriod("weekly");
+                setMainViewTab("daily");
+              }}
+              onOpenQuickDaily={() => {
+                setReportInitialPeriod("daily");
+                setMainViewTab("daily");
+              }}
               onOpenExecutiveSummary={() => setIsExecutiveSummaryOpen(true)}
               onOpenStorageOptions={() => setIsStorageModalOpen(true)}
               onOpenPdfExport={() => setIsPdfModalOpen(true)}
@@ -1508,8 +1516,11 @@ export default function App() {
             snags={snags}
             allSitesList={allSitesList}
             activeSiteName={currentSite}
+            selectedSites={activeSelectedSitesList}
+            initialPeriod={reportInitialPeriod}
             onSaveReport={handleSaveDailyReport}
             onDeleteReport={handleDeleteDailyReport}
+            onOpenExecutiveSummary={() => setIsExecutiveSummaryOpen(true)}
             onShowToast={showToast}
           />
         ) : mainViewTab === "plans" ? (
@@ -1543,8 +1554,14 @@ export default function App() {
               onOpenManageSites={() => setIsManageSitesModalOpen(true)}
               onOpenManageUnits={() => setIsManageUnitsModalOpen(true)}
               onOpenTradeAnalytics={() => setIsTradeModalOpen(true)}
-              onOpenReports={() => setIsReportsModalOpen(true)}
-              onOpenQuickDaily={() => setMainViewTab("daily")}
+              onOpenReports={() => {
+                setReportInitialPeriod("weekly");
+                setMainViewTab("daily");
+              }}
+              onOpenQuickDaily={() => {
+                setReportInitialPeriod("daily");
+                setMainViewTab("daily");
+              }}
               onOpenExecutiveSummary={() => setIsExecutiveSummaryOpen(true)}
               onOpenStorageOptions={() => setIsStorageModalOpen(true)}
               onOpenPdfExport={() => setIsPdfModalOpen(true)}
@@ -1679,7 +1696,7 @@ export default function App() {
       )}
 
       {/* Simplified Mobile Bottom Navigation (5 Thumb-Reachable Actions) */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-2 py-2 flex items-center justify-around text-slate-400 print:hidden shadow-2xl safe-area-bottom">
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B1528]/95 backdrop-blur-md border-t border-slate-800 px-2 py-2 flex items-center justify-around text-slate-400 print:hidden shadow-2xl safe-area-bottom">
         <button
           type="button"
           onClick={() => setMainViewTab("works")}
@@ -1717,7 +1734,7 @@ export default function App() {
               setIsAddModalOpen(true);
             }
           }}
-          className="flex flex-col items-center justify-center w-11 h-11 rounded-full bg-indigo-600 active:bg-indigo-700 text-white shadow-lg active:scale-95 transition-transform cursor-pointer -mt-5 border-2 border-slate-900"
+          className="flex flex-col items-center justify-center w-11 h-11 rounded-full bg-indigo-600 active:bg-indigo-700 text-white shadow-lg active:scale-95 transition-transform cursor-pointer -mt-5 border-2 border-[#0B1528]"
           title={mainViewTab === "snags" ? "Record New Snag" : "Add Work Item"}
         >
           <Plus className="w-6 h-6" />
@@ -1731,7 +1748,7 @@ export default function App() {
           }`}
         >
           <FileText className="w-5 h-5" />
-          <span>Daily</span>
+          <span>Reports</span>
         </button>
 
         <button
@@ -1792,17 +1809,6 @@ export default function App() {
         data={activeData}
         filters={filters}
         onSelectTradeFilter={(t) => handleFilterChange("trade", t)}
-      />
-
-      <ReportsModal
-        isOpen={isReportsModalOpen}
-        onClose={() => setIsReportsModalOpen(false)}
-        sites={sitesData}
-        currentSite={currentSite}
-        onOpenExecutiveSummary={() => {
-          setIsReportsModalOpen(false);
-          setIsExecutiveSummaryOpen(true);
-        }}
       />
 
       <ExecutiveSummaryModal

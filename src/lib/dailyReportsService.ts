@@ -91,6 +91,40 @@ export function mergeDailyReports(
   return sortDailyReports(Array.from(map.values()));
 }
 
+const MAX_FIRESTORE_REPORT_BYTES = 880_000;
+
+function sanitizeReportForFirestore(report: DailyReportRecord): DailyReportRecord {
+  // Remove undefined keys for Firestore compatibility
+  const clean: DailyReportRecord = JSON.parse(JSON.stringify(report));
+  let serialized = JSON.stringify(clean);
+  if (serialized.length <= MAX_FIRESTORE_REPORT_BYTES) {
+    return clean;
+  }
+
+  // If oversized due to many base64 images, trim extra general photos first while keeping at least 1 photo per task
+  const cloned: DailyReportRecord = JSON.parse(serialized);
+  while (JSON.stringify(cloned).length > MAX_FIRESTORE_REPORT_BYTES && cloned.photos.length > 0) {
+    cloned.photos.pop();
+    if (cloned.photoCaptions && cloned.photoCaptions.length > cloned.photos.length) {
+      cloned.photoCaptions.pop();
+    }
+  }
+
+  // Still over limit? Trim secondary photos on tasks cleanly while keeping primary photo per task
+  if (JSON.stringify(cloned).length > MAX_FIRESTORE_REPORT_BYTES) {
+    for (let round = 0; round < 3; round++) {
+      for (const entry of cloned.entries) {
+        if (entry.photos && entry.photos.length > 1) {
+          entry.photos.pop();
+        }
+      }
+      if (JSON.stringify(cloned).length <= MAX_FIRESTORE_REPORT_BYTES) break;
+    }
+  }
+
+  return cloned;
+}
+
 export async function flushPendingDailyReports(): Promise<void> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
   const queue = getPendingQueue();
@@ -99,7 +133,9 @@ export async function flushPendingDailyReports(): Promise<void> {
   const remaining: DailyReportRecord[] = [];
   for (const rep of queue) {
     try {
-      await setDoc(doc(db, DAILY_REPORTS_COLLECTION, rep.id), rep, { merge: true });
+      await setDoc(doc(db, DAILY_REPORTS_COLLECTION, rep.id), sanitizeReportForFirestore(rep), {
+        merge: true,
+      });
     } catch {
       remaining.push(rep);
     }
@@ -128,7 +164,9 @@ export async function saveDailyReportToCloud(
   }
 
   try {
-    await setDoc(doc(db, DAILY_REPORTS_COLLECTION, report.id), report, { merge: true });
+    await setDoc(doc(db, DAILY_REPORTS_COLLECTION, report.id), sanitizeReportForFirestore(report), {
+      merge: true,
+    });
     return true;
   } catch (err: any) {
     const q = getPendingQueue().filter((x) => x.id !== report.id);

@@ -125,11 +125,19 @@ export interface DailyWorkEntry {
   description: string;
   trade: string;
   status: "Done" | "Ongoing" | "Blocked";
+  priority?: WorkPriority;
+  photos?: string[];
+  photoCaptions?: string[];
+  sourceWorkId?: string;
 }
+
+export type ReportPeriodType = "daily" | "weekly" | "monthly";
 
 export interface DailyReportRecord {
   id: string;
   siteName: string;
+  selectedSites?: string[];
+  reportPeriod?: ReportPeriodType;
   date: string; // YYYY-MM-DD
   weather: "Sunny" | "Cloudy" | "Rainy" | "Windy";
   preparedBy: string;
@@ -139,6 +147,8 @@ export interface DailyReportRecord {
   nextDayPlan: string;
   photos: string[];
   photoCaptions?: string[];
+  includeScopeSummary?: boolean;
+  includePlans?: boolean;
   createdAt: string;
   updatedAt: string;
 }

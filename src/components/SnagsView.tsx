@@ -400,30 +400,45 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
         </div>
       </div>
 
-      {/* KPI Metrics Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <span className="text-[11px] font-semibold text-slate-500">Total Snags</span>
-          <div className="text-2xl font-extrabold text-slate-900 tabular-nums mt-0.5">
-            {scopedStats.total}
+      {/* Clean Single-Surface KPI Metrics Band */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+          <div className="p-4">
+            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              Total Snags
+            </span>
+            <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
+              {scopedStats.total}
+            </div>
           </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <span className="text-[11px] font-semibold text-rose-600">Open Snags</span>
-          <div className="text-2xl font-extrabold text-rose-600 tabular-nums mt-0.5">
-            {scopedStats.open}
+          <div className="p-4">
+            <span className="text-[11px] font-semibold text-rose-600 uppercase tracking-wider">
+              Open Snags
+            </span>
+            <div className="text-2xl font-bold text-rose-600 tabular-nums mt-1">
+              {scopedStats.open}
+            </div>
           </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <span className="text-[11px] font-semibold text-amber-700">In Progress</span>
-          <div className="text-2xl font-extrabold text-amber-600 tabular-nums mt-0.5">
-            {scopedStats.inProgress}
+          <div className="p-4">
+            <span className="text-[11px] font-semibold text-amber-700 uppercase tracking-wider">
+              In Progress
+            </span>
+            <div className="text-2xl font-bold text-amber-600 tabular-nums mt-1">
+              {scopedStats.inProgress}
+            </div>
           </div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 sm:p-4">
-          <span className="text-[11px] font-semibold text-emerald-700">Resolved / Photos</span>
-          <div className="text-2xl font-extrabold text-emerald-600 tabular-nums mt-0.5">
-            {scopedStats.resolved} <span className="text-xs font-medium text-slate-400">· {scopedStats.photos} pics</span>
+          <div className="p-4">
+            <span className="text-[11px] font-semibold text-emerald-700 uppercase tracking-wider">
+              Resolved
+            </span>
+            <div className="flex items-baseline gap-2 mt-1">
+              <span className="text-2xl font-bold text-emerald-600 tabular-nums">
+                {scopedStats.resolved}
+              </span>
+              <span className="text-xs text-slate-500 tabular-nums">
+                · {scopedStats.photos} photos
+              </span>
+            </div>
           </div>
         </div>
       </div>
