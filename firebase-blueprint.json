@@ -2,20 +2,93 @@
   "entities": {
     "workItems": {
       "title": "Work Items",
-      "description": "Outstanding work items for Esplanade 6 site closeout tracker",
+      "description": "Outstanding work items for site closeout tracker",
       "type": "object",
       "properties": {
-        "unit": { "type": "string" },
-        "floor": { "type": "string" },
-        "area": { "type": "string" },
-        "work": { "type": "string" },
-        "trade": { "type": "string" },
+        "unit": { "type": "string", "maxLength": 120 },
+        "floor": { "type": "string", "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 200 },
+        "work": { "type": "string", "maxLength": 1000 },
+        "trade": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["Pending", "In Progress", "Completed"] },
         "priority": { "type": "string", "enum": ["Low", "Medium", "High", "Critical"] },
-        "notes": { "type": "string" },
+        "notes": { "type": "string", "maxLength": 2000 },
         "updatedAt": { "type": "string" }
       },
       "required": ["unit", "floor", "area", "work", "trade", "status"]
+    },
+    "siteDocument": {
+      "title": "Site Document",
+      "description": "Site-level tracker state document stored in sites_data",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string" },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "data": { "type": "string" }
+      },
+      "required": ["siteName", "updatedAt", "data"]
+    },
+    "snagItem": {
+      "title": "Snag Item",
+      "description": "Dedicated snag record with inspection photos, isolated from normal works tracker",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "snagCode": { "type": "string", "maxLength": 40 },
+        "siteName": { "type": "string", "maxLength": 200 },
+        "unitName": { "type": "string", "maxLength": 120 },
+        "floorName": { "type": "string", "maxLength": 120 },
+        "area": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "trade": { "type": "string", "maxLength": 120 },
+        "severity": { "type": "string", "enum": ["Low", "Medium", "High", "Critical"] },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Resolved"] },
+        "assignedTo": { "type": "string", "maxLength": 150 },
+        "reportedBy": { "type": "string", "maxLength": 150 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "photos": { "type": "array" },
+        "photoCaptions": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "resolvedAt": { "type": "string" }
+      },
+      "required": ["id", "snagCode", "siteName", "description", "status", "severity", "createdAt", "updatedAt"]
+    },
+    "dailyReportRecord": {
+      "title": "Daily Report Record",
+      "description": "Simplified daily site report synced across mobile and desktop",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "siteName": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 20 },
+        "weather": { "type": "string", "enum": ["Sunny", "Cloudy", "Rainy", "Windy"] },
+        "preparedBy": { "type": "string", "maxLength": 200 },
+        "totalWorkers": { "type": "number" },
+        "entries": { "type": "array" },
+        "challenges": { "type": "string", "maxLength": 4000 },
+        "nextDayPlan": { "type": "string", "maxLength": 4000 },
+        "photos": { "type": "array" },
+        "photoCaptions": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "siteName", "date", "weather", "preparedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/sites_data/{siteId}": {
+      "schema": { "$ref": "#/entities/siteDocument" },
+      "description": "Real-time per-site outstanding works and action plans"
+    },
+    "/snags/{snagId}": {
+      "schema": { "$ref": "#/entities/snagItem" },
+      "description": "Isolated snag records with attached photos synced between mobile and desktop"
+    },
+    "/daily_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/dailyReportRecord" },
+      "description": "Simplified daily site reports with photos synced between mobile and desktop"
     }
   }
 }

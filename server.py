@@ -482,12 +482,20 @@ class RequestHandler(BaseHTTPRequestHandler):
         else:
             self._send_response(404, {"error": "Endpoint not found"})
 
+class ReusableHTTPServer(HTTPServer):
+    allow_reuse_address = True
+
 def run():
     print(f"[Python Backend] Starting HTTP Server on port {PORT}...")
     server_address = ("127.0.0.1", PORT)
-    httpd = HTTPServer(server_address, RequestHandler)
     try:
+        httpd = ReusableHTTPServer(server_address, RequestHandler)
         httpd.serve_forever()
+    except OSError as e:
+        if e.errno == 98:
+            print(f"[Python Backend] Port {PORT} already active; keeping existing service.")
+        else:
+            raise
     except KeyboardInterrupt:
         print("[Python Backend] Server stopped.")
 

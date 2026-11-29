@@ -94,3 +94,53 @@ export interface FilterState {
   trades?: string[];
   priorities?: string[];
 }
+
+export type SnagStatus = "Open" | "In Progress" | "Resolved";
+export type SnagSeverity = "Low" | "Medium" | "High" | "Critical";
+
+export interface SnagItem {
+  id: string;
+  snagCode: string;
+  siteName: string;
+  unitName: string;
+  floorName: string;
+  area: string;
+  description: string;
+  trade: string;
+  severity: SnagSeverity;
+  status: SnagStatus;
+  assignedTo?: string;
+  reportedBy?: string;
+  notes?: string;
+  photos: string[];
+  photoCaptions?: string[];
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt?: string;
+}
+
+export interface DailyWorkEntry {
+  id: string;
+  location: string;
+  description: string;
+  trade: string;
+  status: "Done" | "Ongoing" | "Blocked";
+}
+
+export interface DailyReportRecord {
+  id: string;
+  siteName: string;
+  date: string; // YYYY-MM-DD
+  weather: "Sunny" | "Cloudy" | "Rainy" | "Windy";
+  preparedBy: string;
+  totalWorkers: number;
+  entries: DailyWorkEntry[];
+  challenges: string;
+  nextDayPlan: string;
+  photos: string[];
+  photoCaptions?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MainViewTab = "works" | "snags" | "daily" | "plans" | "photos" | "pace";

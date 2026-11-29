@@ -1,5 +1,18 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { ListChecks, Sparkles, AlertTriangle, TrendingUp, Plus, Smartphone, Camera } from "lucide-react";
+import {
+  ListChecks,
+  Sparkles,
+  TrendingUp,
+  Plus,
+  Camera,
+  AlertOctagon,
+  FileText,
+  MoreHorizontal,
+  Building,
+  RefreshCw,
+  Smartphone,
+  X,
+} from "lucide-react";
 import { Header } from "./components/Header";
 import { SummaryCards } from "./components/SummaryCards";
 import { Toolbar } from "./components/Toolbar";
@@ -7,6 +20,8 @@ import { WorkTable } from "./components/WorkTable";
 import { SitePlansView } from "./components/SitePlansView";
 import { ProgressionPaceView } from "./components/ProgressionPaceView";
 import { WorksWithPicturesView } from "./components/WorksWithPicturesView";
+import { SnagsView } from "./components/SnagsView";
+import { SimpleDailyReportView } from "./components/SimpleDailyReportView";
 import { AddWorkModal } from "./components/AddWorkModal";
 import { TradeAnalyticsModal } from "./components/TradeAnalyticsModal";
 import { ManageUnitsModal } from "./components/ManageUnitsModal";
@@ -19,6 +34,7 @@ import { PdfExportModal } from "./components/PdfExportModal";
 import { MobileInstallModal } from "./components/MobileInstallModal";
 import { ToastNotification } from "./components/ToastNotification";
 import {
+  testConnection,
   syncToFirestore,
   subscribeToFirestore,
   subscribeSyncStatus,
@@ -27,10 +43,30 @@ import {
   saveToLocalCache,
   mergeSitesMaps,
   flushOfflineQueue,
+  pullLatestFromFirestore,
+  trackDeletedItem,
+  deleteSiteFromFirestore,
   SyncStatus,
 } from "./lib/firebase";
+import {
+  getCachedSnags,
+  subscribeToSnags,
+  pullLatestSnagsFromServer,
+  saveSnagToCloud,
+  deleteSnagFromCloud,
+  flushPendingSnagQueue,
+  sortSnags,
+} from "./lib/snagsService";
+import {
+  getCachedDailyReports,
+  subscribeToDailyReports,
+  pullLatestDailyReportsFromServer,
+  saveDailyReportToCloud,
+  deleteDailyReportFromCloud,
+  flushPendingDailyReports,
+  sortDailyReports,
+} from "./lib/dailyReportsService";
 import { createEsplanade6Template, createEGC3Template } from "./utils/siteTemplates";
-import { isItemMatchingDateFilter } from "./utils/dateUtils";
 import { isItemMatchingFilters } from "./utils/filterUtils";
 import { getSitePlans, countPendingPlans } from "./lib/plansUtils";
 import {
@@ -42,6 +78,9 @@ import {
   WorkStatus,
   WorkPriority,
   SiteStat,
+  SnagItem,
+  DailyReportRecord,
+  MainViewTab,
 } from "./types";
 
 const DEFAULT_SUMMARY: TrackerSummary = {
@@ -100,8 +139,16 @@ export default function App() {
   // Track timestamp of last local edit to protect user input from stale remote snapshots
   const lastLocalUpdateRef = useRef<number>(0);
 
-  // Main active tab ("works", "plans", "pace", or "photos")
-  const [mainViewTab, setMainViewTab] = useState<"works" | "plans" | "pace" | "photos">("works");
+  // Main active tab ("works", "snags", "daily", "photos", "plans", or "pace")
+  const [mainViewTab, setMainViewTab] = useState<MainViewTab>("works");
+  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
+  const [snagAddTrigger, setSnagAddTrigger] = useState<number>(0);
+
+  // Isolated Snags register & Simplified Daily Reports state
+  const [snags, setSnags] = useState<SnagItem[]>(() => getCachedSnags());
+  const [dailyReports, setDailyReports] = useState<DailyReportRecord[]>(() =>
+    getCachedDailyReports()
+  );
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -248,7 +295,12 @@ export default function App() {
 
   // Persist all sites data
   const persistAllSites = useCallback(
-    (newSitesMap: SitesMap, targetSite?: string, debounceMs: number = 0) => {
+    (
+      newSitesMap: SitesMap,
+      targetSite?: string,
+      debounceMs: number = 0,
+      syncSingleSite?: string
+    ) => {
       lastLocalUpdateRef.current = Date.now();
       const siteToUse = targetSite || currentSiteRef.current;
       setSitesData(newSitesMap);
@@ -276,13 +328,13 @@ export default function App() {
         }
 
         try {
-          syncSuccess = await syncToFirestore(newSitesMap);
+          syncSuccess = await syncToFirestore(newSitesMap, syncSingleSite);
         } catch (e) {
           console.warn("[App] Firestore sync warning:", e);
         } finally {
           setIsSyncing(false);
           if (syncSuccess) {
-            showToast("Cloud Sync Complete — Data safely saved in the cloud ☁️", "success");
+            showToast("Synced across devices ☁️", "success");
           }
         }
       };
@@ -304,14 +356,13 @@ export default function App() {
         ...sitesData,
         [activeSite]: newSiteData,
       };
-      persistAllSites(newSitesMap, activeSite);
+      persistAllSites(newSitesMap, activeSite, 0, activeSite);
     },
     [sitesData, persistAllSites]
   );
 
-  // Fetch initial dataset from local backend proxy
+  // Fallback baseline dataset from local backend proxy (only if cloud & cache have no data)
   const fetchData = useCallback(async () => {
-    setIsSyncing(true);
     try {
       const res = await fetch("/api/works");
       if (res.ok) {
@@ -320,7 +371,6 @@ export default function App() {
         if (serverData && typeof serverData === "object" && Object.keys(serverData).length > 0) {
           setSitesData((prev) => {
             const cached = getCachedSitesData();
-            // Server data acts as baseline seed; local cache and active state have higher precedence
             const merged = mergeSitesMaps(cached || prev, serverData);
             saveToLocalCache(merged);
             return merged;
@@ -329,71 +379,152 @@ export default function App() {
       }
     } catch (e) {
       console.warn("[App] Server data fetch notice:", e);
-    } finally {
-      setIsSyncing(false);
     }
   }, []);
 
-  // Initial load & real-time Firestore subscription (runs ONCE on mount)
-  useEffect(() => {
-    // 1. Asynchronously load complete state with photos from IndexedDB immediately
-    getCachedSitesDataAsync().then((cached) => {
-      if (cached && Object.keys(cached).length > 0) {
-        setSitesData((prev) => mergeSitesMaps(cached, prev));
+  // Active bidirectional pull across sites, snags, and daily reports
+  const pullAllLatestFromCloud = useCallback(async (): Promise<boolean> => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) return false;
+    try {
+      await Promise.all([
+        flushOfflineQueue(),
+        flushPendingSnagQueue(),
+        flushPendingDailyReports(),
+      ]);
+
+      const [remoteSitesResult, remoteSnags, remoteReports] = await Promise.all([
+        pullLatestFromFirestore(),
+        pullLatestSnagsFromServer(),
+        pullLatestDailyReportsFromServer(),
+      ]);
+
+      if (remoteSitesResult && Object.keys(remoteSitesResult.sites).length > 0) {
+        setSitesData((prev) => {
+          const merged = mergeSitesMaps(
+            remoteSitesResult.sites,
+            prev,
+            remoteSitesResult.tombstones
+          );
+          saveToLocalCache(merged);
+          return merged;
+        });
       }
-    });
 
-    fetchData();
+      if (remoteSnags) {
+        setSnags(remoteSnags);
+      }
+      if (remoteReports) {
+        setDailyReports(remoteReports);
+      }
 
-    // Flush offline queue on mount if internet connection is restored
-    flushOfflineQueue();
+      return Boolean(remoteSitesResult && Object.keys(remoteSitesResult.sites).length > 0);
+    } catch (err) {
+      console.warn("[ActiveSync] Pull warning:", err);
+      return false;
+    }
+  }, []);
 
-    // Real-time bidirectional subscription across mobile and desktop
-    const unsubscribeData = subscribeToFirestore((cloudSites) => {
+  // Initial load, active mobile/desktop pull, & real-time Firestore subscriptions (runs ONCE on mount)
+  useEffect(() => {
+    let isMounted = true;
+
+    testConnection();
+
+    (async () => {
+      const idbCached = await getCachedSitesDataAsync();
+      if (isMounted && idbCached && Object.keys(idbCached).length > 0) {
+        setSitesData((prev) => mergeSitesMaps(idbCached, prev));
+      }
+
+      const hadRemote = await pullAllLatestFromCloud();
+      if (isMounted && !hadRemote && (!idbCached || Object.keys(idbCached).length === 0)) {
+        await fetchData();
+      }
+    })();
+
+    // Real-time bidirectional subscriptions across mobile and desktop
+    const unsubscribeData = subscribeToFirestore((cloudSites, tombstones) => {
       if (cloudSites && Object.keys(cloudSites).length > 0) {
         setSitesData((prev) => {
-          const merged = mergeSitesMaps(cloudSites, prev);
+          const merged = mergeSitesMaps(cloudSites, prev, tombstones);
           saveToLocalCache(merged);
           return merged;
         });
       }
     });
 
+    const unsubscribeSnags = subscribeToSnags((latestSnags) => {
+      setSnags(latestSnags);
+    });
+
+    const unsubscribeDailyReports = subscribeToDailyReports((latestReports) => {
+      setDailyReports(latestReports);
+    });
+
     const unsubscribeStatus = subscribeSyncStatus((st) => {
       setSyncStatus(st);
     });
 
-    // Mobile-friendly lifecycle handlers: flush offline queue on visibility change / page hide
+    // Active mobile/desktop wake-up sync listeners
     const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
         flushOfflineQueue();
+        flushPendingSnagQueue();
+        flushPendingDailyReports();
+      } else if (document.visibilityState === "visible") {
+        pullAllLatestFromCloud();
       }
     };
+    const handleWindowFocus = () => {
+      pullAllLatestFromCloud();
+    };
+
     window.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pagehide", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("online", handleWindowFocus);
+
+    // Active 15-second background sync heartbeat while tab is open & visible
+    const activeHeartbeat = setInterval(() => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        typeof navigator !== "undefined" &&
+        navigator.onLine
+      ) {
+        pullAllLatestFromCloud();
+      }
+    }, 15000);
 
     return () => {
+      isMounted = false;
+      clearInterval(activeHeartbeat);
       if (unsubscribeData) unsubscribeData();
+      if (unsubscribeSnags) unsubscribeSnags();
+      if (unsubscribeDailyReports) unsubscribeDailyReports();
       if (unsubscribeStatus) unsubscribeStatus();
       window.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pagehide", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("online", handleWindowFocus);
     };
-  }, [fetchData]);
+  }, [fetchData, pullAllLatestFromCloud]);
 
   // Update summary when active site, sitesData, or filters change
   useEffect(() => {
     setSummary(computeSummary(sitesData, currentSite, filters));
   }, [currentSite, sitesData, filters, computeSummary]);
 
-  // Manual cloud sync handler
+  // Manual cloud sync handler (pushes local edits AND pulls latest remote updates)
   const handleManualSync = async () => {
     setIsSyncing(true);
     try {
       const ok = await syncToFirestore(sitesData);
+      await pullAllLatestFromCloud();
       if (ok) {
-        showToast("Cloud Sync Complete — Data safely saved in the cloud ☁️", "success");
+        showToast("Live Sync Complete — Mobile & Desktop updated ☁️", "success");
       } else {
-        showToast("Offline Mode — Queued for cloud sync when connected 📡", "info");
+        showToast("Offline Mode — Queued to sync when connected 📡", "info");
       }
     } catch (e) {
       console.warn("[App] Manual sync warning:", e);
@@ -401,6 +532,59 @@ export default function App() {
       setTimeout(() => setIsSyncing(false), 300);
     }
   };
+
+  const snagsRef = useRef<SnagItem[]>(snags);
+  useEffect(() => {
+    snagsRef.current = snags;
+  }, [snags]);
+
+  const dailyReportsRef = useRef<DailyReportRecord[]>(dailyReports);
+  useEffect(() => {
+    dailyReportsRef.current = dailyReports;
+  }, [dailyReports]);
+
+  // Isolated Snag handlers (never alter sitesData)
+  const handleSaveSnag = useCallback((snag: SnagItem) => {
+    const next = sortSnags([snag, ...snagsRef.current.filter((s) => s.id !== snag.id)]);
+    snagsRef.current = next;
+    setSnags(next);
+    saveSnagToCloud(snag, next);
+  }, []);
+
+  const handleDeleteSnag = useCallback(
+    (snagId: string) => {
+      if (!confirm("Delete this snag record?")) return;
+      const next = snagsRef.current.filter((s) => s.id !== snagId);
+      snagsRef.current = next;
+      setSnags(next);
+      deleteSnagFromCloud(snagId, next);
+      showToast("Snag record removed", "info");
+    },
+    [showToast]
+  );
+
+  // Isolated Daily Report handlers
+  const handleSaveDailyReport = useCallback(async (report: DailyReportRecord): Promise<boolean> => {
+    const next = sortDailyReports([
+      report,
+      ...dailyReportsRef.current.filter((r) => r.id !== report.id),
+    ]);
+    dailyReportsRef.current = next;
+    setDailyReports(next);
+    return await saveDailyReportToCloud(report, next);
+  }, []);
+
+  const handleDeleteDailyReport = useCallback(
+    (reportId: string) => {
+      if (!confirm("Delete this saved daily report?")) return;
+      const next = dailyReportsRef.current.filter((r) => r.id !== reportId);
+      dailyReportsRef.current = next;
+      setDailyReports(next);
+      deleteDailyReportFromCloud(reportId, next);
+      showToast("Saved daily report deleted", "info");
+    },
+    [showToast]
+  );
 
   // Handle site selection
   const handleSelectSite = (siteName: string) => {
@@ -453,6 +637,8 @@ export default function App() {
     if (siteKeys.length <= 1) return;
     const newMap: SitesMap = { ...sitesData };
     delete newMap[siteName];
+
+    deleteSiteFromFirestore(siteName);
 
     let nextSite = currentSiteRef.current;
     if (currentSiteRef.current === siteName) {
@@ -695,7 +881,7 @@ export default function App() {
         },
       },
     };
-    persistAllSites(newSitesMap, siteName, 400);
+    persistAllSites(newSitesMap, siteName, 400, siteName);
   };
 
   // Remove item
@@ -709,6 +895,11 @@ export default function App() {
       const siteObj = sitesData[siteName];
       if (!siteObj?.[unit]?.[floor]?.[index]) return;
 
+      const targetItem = siteObj[unit][floor][index];
+      if (targetItem?.id) {
+        trackDeletedItem(targetItem.id);
+      }
+
       const updatedFloor = siteObj[unit][floor].filter((_, i) => i !== index);
       const newSitesMap: SitesMap = {
         ...sitesData,
@@ -720,7 +911,7 @@ export default function App() {
           },
         },
       };
-      persistAllSites(newSitesMap, siteName);
+      persistAllSites(newSitesMap, siteName, 0, siteName);
     }
   };
 
@@ -944,9 +1135,13 @@ export default function App() {
           const indexesToRemove = new Set(items.map((i) => i.realIndex));
 
           const nextFloor = floorList.filter((item, idx) => {
-            if (item.id && itemIdsToRemove.has(item.id)) return false;
-            if (!item.id && indexesToRemove.has(idx)) return false;
-            return true;
+            const shouldDelete =
+              (item.id && itemIdsToRemove.has(item.id)) ||
+              (!item.id && indexesToRemove.has(idx));
+            if (shouldDelete && item.id) {
+              trackDeletedItem(item.id);
+            }
+            return !shouldDelete;
           });
 
           nextUnitObj[fName] = nextFloor;
@@ -1048,6 +1243,13 @@ export default function App() {
   // Delete building unit in active site
   const handleDeleteUnit = (unitName: string) => {
     if (activeData[unitName]) {
+      Object.values(activeData[unitName]).forEach((items) => {
+        if (Array.isArray(items)) {
+          items.forEach((it) => {
+            if (it?.id) trackDeletedItem(it.id);
+          });
+        }
+      });
       const newData: SiteTrackerData = { ...activeData };
       delete newData[unitName];
       if (filters.unit === unitName) {
@@ -1198,25 +1400,33 @@ export default function App() {
     return count;
   }, [sitesData]);
 
+  const openSnagsCount = useMemo(
+    () => snags.filter((s) => s.status !== "Resolved").length,
+    [snags]
+  );
+
+  const activeSelectedSitesList =
+    filters.sites && filters.sites.length > 0
+      ? filters.sites
+      : filters.site !== "all"
+      ? [filters.site]
+      : [];
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
-      {/* Brand & Site Header */}
+      {/* Unified Header & Desktop Navigation */}
       <Header
         currentSite={currentSite}
-        selectedSites={
-          filters.sites && filters.sites.length > 0
-            ? filters.sites
-            : filters.site !== "all"
-            ? [filters.site]
-            : []
-        }
+        selectedSites={activeSelectedSitesList}
         allSites={allSitesList}
         isSyncing={isSyncing}
         syncStatus={syncStatus}
         mainViewTab={mainViewTab}
         pendingPlansCount={pendingPlansCounts.totalPending}
         totalWorksCount={summary.total}
+        openSnagsCount={openSnagsCount}
         totalPhotosCount={totalPhotosCount}
+        overallPct={summary.overallPct}
         onSelectViewTab={setMainViewTab}
         onSelectSite={handleSelectSite}
         onSelectSites={(selectedSites) => {
@@ -1228,108 +1438,13 @@ export default function App() {
       />
 
       {/* Main Container */}
-      <main className={`flex-1 max-w-[1400px] w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 pb-24 sm:pb-8 ${isReportsModalOpen || isPdfModalOpen ? "print:hidden" : ""}`}>
-        {/* Prominent View Switcher Bar (4 Primary Modes) */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-2.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm print:hidden">
-          <div className="flex items-center gap-1.5 sm:gap-2 bg-slate-100/80 p-1 sm:p-1.5 rounded-xl w-full sm:w-auto overflow-x-auto no-scrollbar">
-            {/* Tab 1: Outstanding Works */}
-            <button
-              onClick={() => setMainViewTab("works")}
-              className={`flex-1 sm:flex-none px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-extrabold transition-all flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 ${
-                mainViewTab === "works"
-                  ? "bg-indigo-600 text-white shadow-md ring-2 ring-indigo-400/40"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-              }`}
-            >
-              <ListChecks className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-300 shrink-0" />
-              <span className="hidden sm:inline">1. Outstanding Works Tracker</span>
-              <span className="sm:hidden">1. Works</span>
-              <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-slate-900/30 text-white text-[10px] sm:text-[11px] font-black">
-                {summary.total}
-              </span>
-            </button>
-
-            {/* Tab 2: Action Plans & Issues */}
-            <button
-              onClick={() => setMainViewTab("plans")}
-              className={`flex-1 sm:flex-none px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-extrabold transition-all flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 ${
-                mainViewTab === "plans"
-                  ? "bg-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300/50"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 shrink-0" />
-              <span className="hidden sm:inline">2. Issues & Action Plans</span>
-              <span className="sm:hidden">2. Plans</span>
-              {pendingPlansCounts.totalPending > 0 ? (
-                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-rose-600 text-white font-black text-[10px] sm:text-[11px]">
-                  {pendingPlansCounts.totalPending}
-                </span>
-              ) : (
-                <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 font-bold text-[10px] sm:text-[11px]">
-                  0
-                </span>
-              )}
-            </button>
-
-            {/* Tab 3: Progression Pace */}
-            <button
-              onClick={() => setMainViewTab("pace")}
-              className={`flex-1 sm:flex-none px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-extrabold transition-all flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 ${
-                mainViewTab === "pace"
-                  ? "bg-emerald-600 text-white shadow-md ring-2 ring-emerald-400/40"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-              }`}
-            >
-              <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-300 shrink-0" />
-              <span className="hidden sm:inline">3. Progression Pace</span>
-              <span className="sm:hidden">3. Pace</span>
-              <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-slate-900/30 text-white text-[10px] sm:text-[11px] font-black">
-                {summary.overallPct}%
-              </span>
-            </button>
-
-            {/* Tab 4: Dedicated Works with Pictures View */}
-            <button
-              onClick={() => setMainViewTab("photos")}
-              className={`flex-1 sm:flex-none px-2.5 sm:px-4 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-extrabold transition-all flex items-center justify-center gap-1.5 sm:gap-2 cursor-pointer shrink-0 ${
-                mainViewTab === "photos"
-                  ? "bg-[#D4AF37] text-slate-950 shadow-md ring-2 ring-[#D4AF37]/50"
-                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"
-              }`}
-              title="View all works and tasks with pictures and inspection photos on-screen"
-            >
-              <Camera className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${mainViewTab === "photos" ? "text-slate-950" : "text-[#D4AF37]"}`} />
-              <span className="hidden sm:inline">4. Works with Pictures</span>
-              <span className="sm:hidden">4. Pictures</span>
-              {totalPhotosCount > 0 && (
-                <span className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[10px] sm:text-[11px] font-black ${
-                  mainViewTab === "photos" ? "bg-slate-900 text-[#D4AF37]" : "bg-[#D4AF37]/20 text-[#D4AF37]"
-                }`}>
-                  {totalPhotosCount}
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="text-xs text-slate-500 font-medium hidden md:flex items-center gap-2">
-            <span>Site Filter:</span>
-            <span className="px-2.5 py-1 bg-slate-100 text-slate-800 rounded-lg font-bold border border-slate-200">
-              {filters.sites && filters.sites.length > 0
-                ? filters.sites.length === 1
-                  ? filters.sites[0]
-                  : `${filters.sites.length} Sites (${filters.sites.join(", ")})`
-                : currentSite === "all"
-                ? "All Sites (All Projects)"
-                : currentSite}
-            </span>
-          </div>
-        </div>
-
-        {/* View Content */}
+      <main
+        className={`flex-1 max-w-[1400px] w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-5 pb-24 sm:pb-10 ${
+          isReportsModalOpen || isPdfModalOpen ? "print:hidden" : ""
+        }`}
+      >
         {mainViewTab === "works" ? (
           <>
-            {/* 1. Filters & Search Toolbar (POSITIONED PROMINENTLY ABOVE CLOSE-OUT PROGRESS) */}
             <Toolbar
               filters={filters}
               onFilterChange={handleFilterChange}
@@ -1342,6 +1457,7 @@ export default function App() {
               onOpenManageUnits={() => setIsManageUnitsModalOpen(true)}
               onOpenTradeAnalytics={() => setIsTradeModalOpen(true)}
               onOpenReports={() => setIsReportsModalOpen(true)}
+              onOpenQuickDaily={() => setMainViewTab("daily")}
               onOpenExecutiveSummary={() => setIsExecutiveSummaryOpen(true)}
               onOpenStorageOptions={() => setIsStorageModalOpen(true)}
               onOpenPdfExport={() => setIsPdfModalOpen(true)}
@@ -1352,10 +1468,8 @@ export default function App() {
               onReset={handleReset}
             />
 
-            {/* 2. KPI Summary Cards & Close-Out Completion Rate (Directly BELOW Filters) */}
             <SummaryCards summary={summary} filters={filters} />
 
-            {/* 3. Outstanding Works Grid & Mobile Cards */}
             <WorkTable
               sitesData={sitesData}
               allSitesList={allSitesList}
@@ -1375,6 +1489,29 @@ export default function App() {
               onBatchDelete={handleBatchDeleteItems}
             />
           </>
+        ) : mainViewTab === "snags" ? (
+          <SnagsView
+            snags={snags}
+            sitesData={sitesData}
+            allSitesList={allSitesList}
+            activeSiteName={currentSite}
+            selectedSites={activeSelectedSitesList}
+            onSaveSnag={handleSaveSnag}
+            onDeleteSnag={handleDeleteSnag}
+            onShowToast={showToast}
+            externalAddSignal={snagAddTrigger}
+          />
+        ) : mainViewTab === "daily" ? (
+          <SimpleDailyReportView
+            reports={dailyReports}
+            sitesData={sitesData}
+            snags={snags}
+            allSitesList={allSitesList}
+            activeSiteName={currentSite}
+            onSaveReport={handleSaveDailyReport}
+            onDeleteReport={handleDeleteDailyReport}
+            onShowToast={showToast}
+          />
         ) : mainViewTab === "plans" ? (
           <>
             <SummaryCards summary={summary} filters={filters} />
@@ -1395,7 +1532,6 @@ export default function App() {
           />
         ) : (
           <>
-            {/* 1. Filters & Search Toolbar (POSITIONED PROMINENTLY ABOVE VISUAL REPORT) */}
             <Toolbar
               filters={filters}
               onFilterChange={handleFilterChange}
@@ -1408,6 +1544,7 @@ export default function App() {
               onOpenManageUnits={() => setIsManageUnitsModalOpen(true)}
               onOpenTradeAnalytics={() => setIsTradeModalOpen(true)}
               onOpenReports={() => setIsReportsModalOpen(true)}
+              onOpenQuickDaily={() => setMainViewTab("daily")}
               onOpenExecutiveSummary={() => setIsExecutiveSummaryOpen(true)}
               onOpenStorageOptions={() => setIsStorageModalOpen(true)}
               onOpenPdfExport={() => setIsPdfModalOpen(true)}
@@ -1418,7 +1555,6 @@ export default function App() {
               onReset={handleReset}
             />
 
-            {/* 2. Interactive Works with Pictures View */}
             <WorksWithPicturesView
               sitesData={sitesData}
               allSitesList={allSitesList}
@@ -1432,74 +1568,190 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Ergonomic Bottom Tab Bar (Fixed for 1-Thumb Reach on Smartphones) */}
+      {/* Mobile More Bottom Sheet */}
+      {isMobileMoreOpen && (
+        <div
+          className="sm:hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end"
+          onClick={() => setIsMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full bg-white rounded-t-3xl p-4 pb-8 space-y-2 shadow-2xl border-t border-slate-200 max-h-[80vh] overflow-y-auto overscroll-contain"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <span className="text-sm font-extrabold text-slate-900">More Sections & Tools</span>
+              <button
+                type="button"
+                onClick={() => setIsMobileMoreOpen(false)}
+                className="p-2 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMainViewTab("photos");
+                  setIsMobileMoreOpen(false);
+                }}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px] ${
+                  mainViewTab === "photos"
+                    ? "bg-indigo-50 border-indigo-300 text-indigo-700"
+                    : "bg-slate-50 border-slate-200 text-slate-800"
+                }`}
+              >
+                <Camera className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Pictures ({totalPhotosCount})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMainViewTab("plans");
+                  setIsMobileMoreOpen(false);
+                }}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px] ${
+                  mainViewTab === "plans"
+                    ? "bg-indigo-50 border-indigo-300 text-indigo-700"
+                    : "bg-slate-50 border-slate-200 text-slate-800"
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+                <span>Plans ({pendingPlansCounts.totalPending})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMainViewTab("pace");
+                  setIsMobileMoreOpen(false);
+                }}
+                className={`p-3 rounded-xl border text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px] ${
+                  mainViewTab === "pace"
+                    ? "bg-indigo-50 border-indigo-300 text-indigo-700"
+                    : "bg-slate-50 border-slate-200 text-slate-800"
+                }`}
+              >
+                <TrendingUp className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Pace ({summary.overallPct}%)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  setIsManageSitesModalOpen(true);
+                }}
+                className="p-3 rounded-xl border bg-slate-50 border-slate-200 text-slate-800 text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px]"
+              >
+                <Building className="w-4 h-4 text-slate-600 shrink-0" />
+                <span>Sites ({allSitesList.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  handleManualSync();
+                }}
+                className="p-3 rounded-xl border bg-emerald-50 border-emerald-200 text-emerald-800 text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px]"
+              >
+                <RefreshCw className={`w-4 h-4 shrink-0 ${isSyncing ? "animate-spin" : ""}`} />
+                <span>Sync Now</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  setIsMobileInstallModalOpen(true);
+                }}
+                className="p-3 rounded-xl border bg-slate-50 border-slate-200 text-slate-800 text-left flex items-center gap-2.5 text-xs font-bold min-h-[48px]"
+              >
+                <Smartphone className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>Mobile App</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Simplified Mobile Bottom Navigation (5 Thumb-Reachable Actions) */}
       <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 px-2 py-2 flex items-center justify-around text-slate-400 print:hidden shadow-2xl safe-area-bottom">
         <button
+          type="button"
           onClick={() => setMainViewTab("works")}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer ${
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer min-w-[54px] ${
             mainViewTab === "works" ? "text-indigo-400 font-black" : "hover:text-slate-200"
           }`}
         >
           <ListChecks className="w-5 h-5" />
-          <span>Works ({summary.total})</span>
+          <span>Works</span>
         </button>
 
         <button
-          onClick={() => setMainViewTab("plans")}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer relative ${
-            mainViewTab === "plans" ? "text-amber-400 font-black" : "hover:text-slate-200"
+          type="button"
+          onClick={() => setMainViewTab("snags")}
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer relative min-w-[54px] ${
+            mainViewTab === "snags" ? "text-rose-400 font-black" : "hover:text-slate-200"
           }`}
         >
-          <Sparkles className="w-5 h-5" />
-          <span>Plans</span>
-          {pendingPlansCounts.totalPending > 0 && (
-            <span className="absolute -top-1 right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center shadow-xs">
-              {pendingPlansCounts.totalPending}
+          <AlertOctagon className="w-5 h-5" />
+          <span>Snags</span>
+          {openSnagsCount > 0 && (
+            <span className="absolute -top-1 right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center">
+              {openSnagsCount > 99 ? "99+" : openSnagsCount}
             </span>
           )}
         </button>
 
-        {/* Center Primary Action (+) */}
+        {/* Center Contextual + Action */}
         <button
-          onClick={() => setIsAddModalOpen(true)}
+          type="button"
+          onClick={() => {
+            if (mainViewTab === "snags") {
+              setSnagAddTrigger((n) => n + 1);
+            } else {
+              setIsAddModalOpen(true);
+            }
+          }}
           className="flex flex-col items-center justify-center w-11 h-11 rounded-full bg-indigo-600 active:bg-indigo-700 text-white shadow-lg active:scale-95 transition-transform cursor-pointer -mt-5 border-2 border-slate-900"
-          title="Add Work Item"
+          title={mainViewTab === "snags" ? "Record New Snag" : "Add Work Item"}
         >
           <Plus className="w-6 h-6" />
         </button>
 
-        {/* 4. Pictures View for Mobile */}
         <button
-          onClick={() => setMainViewTab("photos")}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer relative ${
-            mainViewTab === "photos" ? "text-[#D4AF37] font-black" : "hover:text-slate-200"
+          type="button"
+          onClick={() => setMainViewTab("daily")}
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer min-w-[54px] ${
+            mainViewTab === "daily" ? "text-[#D4AF37] font-black" : "hover:text-slate-200"
           }`}
-          title="Works with Pictures"
         >
-          <Camera className="w-5 h-5" />
-          <span>Pictures</span>
-          {totalPhotosCount > 0 && (
-            <span className="absolute -top-1 right-1 w-4 h-4 rounded-full bg-[#D4AF37] text-slate-950 text-[9px] font-black flex items-center justify-center shadow-xs">
-              {totalPhotosCount > 99 ? "99+" : totalPhotosCount}
-            </span>
-          )}
+          <FileText className="w-5 h-5" />
+          <span>Daily</span>
         </button>
 
         <button
-          onClick={() => setMainViewTab("pace")}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer ${
-            mainViewTab === "pace" ? "text-emerald-400 font-black" : "hover:text-slate-200"
+          type="button"
+          onClick={() => setIsMobileMoreOpen(true)}
+          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer min-w-[54px] ${
+            mainViewTab === "photos" || mainViewTab === "plans" || mainViewTab === "pace"
+              ? "text-emerald-400 font-black"
+              : "hover:text-slate-200"
           }`}
         >
-          <TrendingUp className="w-5 h-5" />
-          <span>Pace ({summary.overallPct}%)</span>
+          <MoreHorizontal className="w-5 h-5" />
+          <span>More</span>
         </button>
       </nav>
 
       {/* Footer */}
       <footer className="bg-white border-t border-slate-200 text-center py-6 text-xs text-slate-500 mt-12 print:hidden">
         <p className="font-semibold text-slate-700">
-          {currentSite.toUpperCase()} · Site Coordination & Outstanding Works Close-Out Tracker
+          {currentSite === "all" ? "ALL ACTIVE SITES" : currentSite.toUpperCase()} · Site Coordination & Close-Out Tracker
         </p>
       </footer>
 
