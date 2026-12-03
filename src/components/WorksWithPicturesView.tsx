@@ -409,45 +409,45 @@ export const WorksWithPicturesView: React.FC<WorksWithPicturesViewProps> = ({
       {/* 2. Control Bar: View Switcher, Filter Toggle, Local Search */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 shadow-xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         {/* Toggle Mode: Only Items with Photos vs All Items */}
-        <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl shrink-0">
+        <div className="grid grid-cols-2 sm:flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
           <button
             type="button"
             onClick={() => setShowMode("photos_only")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs font-extrabold flex items-center justify-center sm:justify-start gap-1.5 transition-all cursor-pointer truncate ${
               showMode === "photos_only"
                 ? "bg-white text-indigo-950 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <ImageIcon className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Items with Pictures ({photoMetrics.itemsWithPhotos})</span>
+            <ImageIcon className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span className="truncate">Pictures ({photoMetrics.itemsWithPhotos})</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowMode("all_items")}
-            className={`px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs font-extrabold flex items-center justify-center sm:justify-start gap-1.5 transition-all cursor-pointer truncate ${
               showMode === "all_items"
                 ? "bg-white text-indigo-950 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <Layers className="w-3.5 h-3.5 text-slate-600" />
-            <span>All Works ({photoMetrics.totalItems})</span>
+            <Layers className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+            <span className="truncate">All Works ({photoMetrics.totalItems})</span>
           </button>
         </div>
 
         {/* Search & Layout Toggles */}
         <div className="flex items-center gap-2 flex-1 justify-end flex-wrap">
           {/* Quick Search */}
-          <div className="relative flex-1 max-w-xs min-w-[180px]">
+          <div className="relative flex-1 sm:max-w-xs min-w-0">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               placeholder="Search photo captions, area..."
               value={localSearch}
               onChange={(e) => setLocalSearch(e.target.value)}
-              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800"
+              className="w-full pl-8 pr-7 py-2 sm:py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800"
             />
             {localSearch && (
               <button

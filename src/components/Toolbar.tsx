@@ -166,13 +166,13 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </div>
 
         {/* Focused Action Buttons */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onAddWork}
-            className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
+            className="flex items-center justify-center sm:justify-start gap-1.5 px-3 sm:px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>Add Work</span>
           </button>
 
@@ -180,9 +180,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={onOpenPdfExport}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
+              className="flex items-center justify-center sm:justify-start gap-1.5 px-3 sm:px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
             >
-              <FileDown className="w-4 h-4 text-[#D4AF37]" />
+              <FileDown className="w-4 h-4 text-[#D4AF37] shrink-0" />
               <span>Save PDF</span>
             </button>
           )}
@@ -191,9 +191,9 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={onOpenQuickDaily}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
+              className="flex items-center justify-center sm:justify-start gap-1.5 px-3 sm:px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
             >
-              <FileText className="w-4 h-4 text-indigo-600" />
+              <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
               <span>Reports</span>
             </button>
           )}
@@ -203,147 +203,170 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={() => setIsToolsMenuOpen((prev) => !prev)}
-              className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px] whitespace-nowrap"
+              className="w-full sm:w-auto flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer min-h-[42px] whitespace-nowrap"
             >
-              <MoreHorizontal className="w-4 h-4 text-slate-500" />
+              <MoreHorizontal className="w-4 h-4 text-slate-500 shrink-0" />
               <span>Tools</span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${isToolsMenuOpen ? "rotate-180" : ""}`} />
             </button>
 
             {isToolsMenuOpen && (
-              <div className="absolute right-0 top-full mt-2 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl p-1.5 z-40 text-xs">
-                {onOpenPicturesView && (
+              <div
+                className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end justify-center sm:block sm:inset-auto sm:bg-transparent sm:backdrop-blur-none sm:absolute sm:right-0 sm:top-full sm:mt-2"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) setIsToolsMenuOpen(false);
+                }}
+              >
+                <div
+                  className="w-full sm:w-64 bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-2xl sm:shadow-xl p-4 sm:p-1.5 pb-7 sm:pb-1.5 max-h-[82dvh] sm:max-h-[75vh] overflow-y-auto overscroll-contain text-sm sm:text-xs"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto mb-3 sm:hidden" />
+                  <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-slate-100 sm:hidden">
+                    <span className="font-extrabold text-slate-900 text-sm">Tools & Exports</span>
+                    <button
+                      type="button"
+                      onClick={() => setIsToolsMenuOpen(false)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                      aria-label="Close tools menu"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {onOpenPicturesView && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsToolsMenuOpen(false);
+                        onOpenPicturesView();
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-800 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
+                    >
+                      <Camera className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Works with Pictures</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setIsToolsMenuOpen(false);
-                      onOpenPicturesView();
+                      onOpenReports();
                     }}
-                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-800 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
                   >
-                    <Camera className="w-4 h-4 text-amber-600" />
-                    <span>Works with Pictures</span>
+                    <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>Weekly / Monthly Report</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsToolsMenuOpen(false);
-                    onOpenReports();
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-800 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <FileText className="w-4 h-4 text-indigo-600" />
-                  <span>Weekly / Monthly Report</span>
-                </button>
-                {onOpenExecutiveSummary && (
+                  {onOpenExecutiveSummary && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsToolsMenuOpen(false);
+                        onOpenExecutiveSummary();
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-800 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
+                    >
+                      <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span>5-Point Word Summary</span>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-slate-100" />
                   <button
                     type="button"
                     onClick={() => {
                       setIsToolsMenuOpen(false);
-                      onOpenExecutiveSummary();
+                      onOpenManageSites();
                     }}
-                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
                   >
-                    <Sparkles className="w-4 h-4 text-amber-500" />
-                    <span>5-Point Word Summary</span>
+                    <Building className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span>Manage Sites ({sitesList.length})</span>
                   </button>
-                )}
-                <div className="my-1 border-t border-slate-100" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsToolsMenuOpen(false);
-                    onOpenManageSites();
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Building className="w-4 h-4 text-slate-500" />
-                  <span>Manage Sites ({sitesList.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsToolsMenuOpen(false);
-                    onOpenManageUnits();
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Building2 className="w-4 h-4 text-slate-500" />
-                  <span>Manage Units ({units.length})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsToolsMenuOpen(false);
-                    onOpenTradeAnalytics();
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <PieChart className="w-4 h-4 text-slate-500" />
-                  <span>Trades Analytics</span>
-                </button>
-                <div className="my-1 border-t border-slate-100" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsToolsMenuOpen(false);
-                    onExportCsv();
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-slate-500" />
-                  <span>Export CSV</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsToolsMenuOpen(false);
-                    onPrint();
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <Printer className="w-4 h-4 text-slate-500" />
-                  <span>Print Table</span>
-                </button>
-                {onOpenMobileInstall && (
                   <button
                     type="button"
                     onClick={() => {
                       setIsToolsMenuOpen(false);
-                      onOpenMobileInstall();
+                      onOpenManageUnits();
                     }}
-                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer"
+                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
                   >
-                    <Smartphone className="w-4 h-4 text-emerald-600" />
-                    <span>Install Mobile App</span>
+                    <Building2 className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span>Manage Units ({units.length})</span>
                   </button>
-                )}
-                {onOpenStorageOptions && (
                   <button
                     type="button"
                     onClick={() => {
                       setIsToolsMenuOpen(false);
-                      onOpenStorageOptions();
+                      onOpenTradeAnalytics();
                     }}
-                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer"
+                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
                   >
-                    <Database className="w-4 h-4 text-slate-500" />
-                    <span>Storage Options</span>
+                    <PieChart className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span>Trades Analytics</span>
                   </button>
-                )}
-                <div className="my-1 border-t border-slate-100" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsToolsMenuOpen(false);
-                    onReset();
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-rose-50 font-semibold text-rose-600 flex items-center gap-2.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>Reset Dataset</span>
-                </button>
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      onExportCsv();
+                    }}
+                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
+                  >
+                    <Download className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span>Export CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      onPrint();
+                    }}
+                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
+                  >
+                    <Printer className="w-4 h-4 text-slate-500 shrink-0" />
+                    <span>Print Table</span>
+                  </button>
+                  {onOpenMobileInstall && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsToolsMenuOpen(false);
+                        onOpenMobileInstall();
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
+                    >
+                      <Smartphone className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Install Mobile App</span>
+                    </button>
+                  )}
+                  {onOpenStorageOptions && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsToolsMenuOpen(false);
+                        onOpenStorageOptions();
+                      }}
+                      className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
+                    >
+                      <Database className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span>Storage Options</span>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-slate-100" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      onReset();
+                    }}
+                    className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-rose-50 font-semibold text-rose-600 flex items-center gap-2.5 cursor-pointer min-h-[44px] sm:min-h-0"
+                  >
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                    <span>Reset Dataset</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -535,21 +558,23 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </div>
 
         {filters.dateFilter === "custom" && (
-          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200 text-xs bg-white p-2.5 rounded-lg">
-            <span className="font-bold text-slate-700">Custom Range:</span>
-            <input
-              type="date"
-              value={filters.startDate || ""}
-              onChange={(e) => onFilterChange("startDate", e.target.value)}
-              className="p-1.5 border border-slate-300 rounded-md text-xs"
-            />
-            <span className="text-slate-400">to</span>
-            <input
-              type="date"
-              value={filters.endDate || ""}
-              onChange={(e) => onFilterChange("endDate", e.target.value)}
-              className="p-1.5 border border-slate-300 rounded-md text-xs"
-            />
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-3 pt-2 border-t border-slate-200 text-xs bg-white p-2.5 rounded-lg">
+            <span className="font-bold text-slate-700 shrink-0">Custom Range:</span>
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <input
+                type="date"
+                value={filters.startDate || ""}
+                onChange={(e) => onFilterChange("startDate", e.target.value)}
+                className="flex-1 min-w-0 p-1.5 border border-slate-300 rounded-md text-xs"
+              />
+              <span className="text-slate-400 shrink-0">to</span>
+              <input
+                type="date"
+                value={filters.endDate || ""}
+                onChange={(e) => onFilterChange("endDate", e.target.value)}
+                className="flex-1 min-w-0 p-1.5 border border-slate-300 rounded-md text-xs"
+              />
+            </div>
           </div>
         )}
       </div>

@@ -879,63 +879,93 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
               </button>
 
               {isSitePickerOpen && (
-                <div className="absolute left-0 top-full mt-1.5 w-72 max-w-[calc(100vw-32px)] bg-white border border-slate-200 rounded-2xl shadow-xl p-3 z-40 space-y-2">
-                  <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100">
-                    <span className="font-bold text-slate-800">Sites Included in Report</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIncludedSites([...allSitesList]);
-                        if (!allSitesList.includes(selectedSite) && allSitesList[0]) {
-                          setSelectedSite(allSitesList[0]);
-                        }
-                      }}
-                      className="text-indigo-600 font-semibold hover:underline cursor-pointer"
-                    >
-                      Select All
-                    </button>
-                  </div>
-                  <div className="max-h-52 overflow-y-auto space-y-1">
-                    {allSitesList.map((s) => {
-                      const checked = includedSites.includes(s);
-                      return (
+                <div
+                  className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end justify-center sm:block sm:inset-auto sm:bg-transparent sm:backdrop-blur-none sm:absolute sm:left-0 sm:top-full sm:mt-1.5"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setIsSitePickerOpen(false);
+                  }}
+                >
+                  <div
+                    className="w-full sm:w-72 bg-white border-t sm:border border-slate-200 rounded-t-3xl sm:rounded-2xl shadow-2xl sm:shadow-xl p-4 sm:p-3 pb-7 sm:pb-3 max-h-[82dvh] sm:max-h-none flex flex-col space-y-2.5 sm:space-y-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto mb-1 sm:hidden shrink-0" />
+                    <div className="flex items-center justify-between text-xs pb-2 border-b border-slate-100 shrink-0">
+                      <span className="font-bold text-slate-800">Sites Included in Report</span>
+                      <div className="flex items-center gap-2.5">
                         <button
-                          key={s}
                           type="button"
-                          onClick={() => handleToggleIncludedSite(s)}
-                          className={`w-full text-left px-2.5 py-2 rounded-lg text-xs flex items-center justify-between cursor-pointer ${
-                            checked
-                              ? "bg-indigo-50 text-indigo-900 font-semibold"
-                              : "text-slate-700 hover:bg-slate-50"
-                          }`}
+                          onClick={() => {
+                            setIncludedSites([...allSitesList]);
+                            if (!allSitesList.includes(selectedSite) && allSitesList[0]) {
+                              setSelectedSite(allSitesList[0]);
+                            }
+                          }}
+                          className="text-indigo-600 font-semibold hover:underline cursor-pointer"
                         >
-                          <span className="truncate">{s}</span>
-                          {checked && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                          Select All
                         </button>
-                      );
-                    })}
-                  </div>
-                  <div className="pt-2 border-t border-slate-100">
-                    <label className="block text-[11px] text-slate-500 mb-1">
-                      Primary Save Slot (Site):
-                    </label>
-                    <select
-                      value={selectedSite}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setSelectedSite(val);
-                        if (!includedSites.includes(val)) {
-                          setIncludedSites((prev) => [...prev, val]);
-                        }
-                      }}
-                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 bg-white"
-                    >
-                      {allSitesList.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
+                        <button
+                          type="button"
+                          onClick={() => setIsSitePickerOpen(false)}
+                          className="sm:hidden p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          aria-label="Close site picker"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="max-h-[45dvh] sm:max-h-52 overflow-y-auto overscroll-contain space-y-1">
+                      {allSitesList.map((s) => {
+                        const checked = includedSites.includes(s);
+                        return (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => handleToggleIncludedSite(s)}
+                            className={`w-full text-left px-3 py-2.5 sm:px-2.5 sm:py-2 rounded-xl sm:rounded-lg text-xs flex items-center justify-between cursor-pointer min-h-[44px] sm:min-h-0 ${
+                              checked
+                                ? "bg-indigo-50 text-indigo-900 font-semibold"
+                                : "text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span className="truncate">{s}</span>
+                            {checked && <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="pt-2 border-t border-slate-100 shrink-0 space-y-2">
+                      <div>
+                        <label className="block text-[11px] text-slate-500 mb-1">
+                          Primary Save Slot (Site):
+                        </label>
+                        <select
+                          value={selectedSite}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSelectedSite(val);
+                            if (!includedSites.includes(val)) {
+                              setIncludedSites((prev) => [...prev, val]);
+                            }
+                          }}
+                          className="w-full px-2.5 py-2 sm:py-1.5 border border-slate-200 rounded-lg text-xs font-semibold text-slate-800 bg-white"
+                        >
+                          {allSitesList.map((s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsSitePickerOpen(false)}
+                        className="sm:hidden w-full py-2.5 bg-slate-900 text-white text-xs font-bold rounded-xl cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

@@ -639,7 +639,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
           {/* Signature Block */}
           <div className="pt-6 border-t border-black mt-6">
-            <div className="w-72">
+            <div className="w-full max-w-[288px]">
               <p className="text-sm font-bold text-black uppercase mb-8">PREPARED BY: {preparedBy || "Site Coordinator"}</p>
               <div className="border-b border-black w-full mb-2"></div>
               <p className="text-xs text-black font-medium">Signature & Date</p>

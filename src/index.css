@@ -6,10 +6,10 @@
 }
 
 /* Mobile Fit-to-Screen & Touch Ergonomics */
-html, body {
+html, body, #root {
   width: 100%;
-  max-width: 100vw;
-  overflow-x: hidden;
+  max-width: 100%;
+  overflow-x: clip;
   -webkit-text-size-adjust: 100%;
   touch-action: manipulation;
   font-family: var(--font-sans);

@@ -6,10 +6,10 @@ interface GmhLogoProps {
   variant?: "full" | "compact";
 }
 
-export const GmhLogo: React.FC<GmhLogoProps> = ({ className = "h-14 w-auto", variant = "full" }) => {
+export const GmhLogo: React.FC<GmhLogoProps> = ({ className = "h-14 w-auto" }) => {
   return (
     <div
-      className={`inline-block overflow-hidden rounded-lg shadow-sm ${className}`}
+      className={`inline-block overflow-hidden rounded-lg shadow-sm [&>svg]:w-full [&>svg]:h-full [&>svg]:block ${className}`}
       dangerouslySetInnerHTML={{ __html: GMH_LOGO_SVG }}
       title="GMH Luxury – 11 Years (Built by Vision, Sustained by Trust)"
     />

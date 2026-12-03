@@ -1590,7 +1590,7 @@ export default function App() {
       : [];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-800 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#F8FAFC] text-slate-800 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
       {/* Unified Header & Desktop Navigation */}
       <Header
         currentSite={currentSite}
@@ -1616,7 +1616,7 @@ export default function App() {
 
       {/* Main Container */}
       <main
-        className={`flex-1 max-w-[1400px] w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-5 pb-24 sm:pb-10 ${
+        className={`flex-1 max-w-[1400px] w-full min-w-0 mx-auto px-2.5 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-5 pb-24 sm:pb-10 ${
           isPdfModalOpen ? "print:hidden" : ""
         }`}
       >
