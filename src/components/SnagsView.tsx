@@ -20,6 +20,7 @@ import {
 import { SnagItem, SnagSeverity, SnagStatus, SitesMap } from "../types";
 import { compressImageElement, compressImageFile } from "../utils/imageCompressor";
 import { generateSnagsPdfReport } from "../utils/snagPdfGenerator";
+import { ActionCooldown } from "../utils/actionLock";
 
 interface SnagsViewProps {
   snags: SnagItem[];
@@ -101,6 +102,9 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cooldownRef = useRef(new ActionCooldown());
+  const isSavingSnagRef = useRef(false);
+  const [isSavingSnag, setIsSavingSnag] = useState(false);
 
   // Lightbox state
   const [lightbox, setLightbox] = useState<{
@@ -142,10 +146,11 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
 
   const handleCaptureCamera = async () => {
     if (!videoRef.current) return;
+    if (!cooldownRef.current.acquire("captureCamera", 600)) return;
     try {
       const compressed = await compressImageElement(videoRef.current, 820, 0.68);
-      setFormPhotos((prev) => [...prev, compressed]);
-      setFormCaptions((prev) => [...prev, ""]);
+      setFormPhotos((prev) => [...prev, compressed].slice(0, 6));
+      setFormCaptions((prev) => [...prev, ""].slice(0, 6));
       stopCamera();
     } catch {
       onShowToast?.("Could not capture camera frame", "error");
@@ -160,8 +165,8 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
       const compressedList = await Promise.all(
         list.map((f) => compressImageFile(f, 820, 0.68))
       );
-      setFormPhotos((prev) => [...prev, ...compressedList]);
-      setFormCaptions((prev) => [...prev, ...compressedList.map(() => "")]);
+      setFormPhotos((prev) => [...prev, ...compressedList].slice(0, 6));
+      setFormCaptions((prev) => [...prev, ...compressedList.map(() => "")].slice(0, 6));
     } catch {
       onShowToast?.("Failed to process selected image", "error");
     } finally {
@@ -170,6 +175,9 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
   };
 
   const openNewSnagModal = () => {
+    if (!cooldownRef.current.acquire("openSnagModal", 350)) return;
+    isSavingSnagRef.current = false;
+    setIsSavingSnag(false);
     setEditingSnagId(null);
     setFormSite(defaultSite);
     const siteUnits = Object.keys(sitesData[defaultSite] || {}).filter((u) => !u.startsWith("_"));
@@ -196,6 +204,9 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
   }, [externalAddSignal]);
 
   const openEditSnagModal = (snag: SnagItem) => {
+    if (!cooldownRef.current.acquire(`editSnag:${snag.id}`, 350)) return;
+    isSavingSnagRef.current = false;
+    setIsSavingSnag(false);
     setEditingSnagId(snag.id);
     setFormSite(snag.siteName);
     setFormUnit(snag.unitName);
@@ -215,53 +226,74 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
 
   const handleSaveForm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingSnagRef.current) return;
     if (!formDescription.trim()) {
       onShowToast?.("Please describe the snag before saving", "error");
       return;
     }
+    if (!cooldownRef.current.acquire("saveSnagForm", 700)) return;
 
-    const nowIso = new Date().toISOString();
-    const existing = editingSnagId ? snags.find((s) => s.id === editingSnagId) : null;
+    isSavingSnagRef.current = true;
+    setIsSavingSnag(true);
 
-    // Generate clean sequential code for new snags
-    const nextNumber = snags.length + 1;
-    const snagCode =
-      existing?.snagCode || `SNG-${String(nextNumber).padStart(3, "0")}`;
+    try {
+      const nowIso = new Date().toISOString();
+      const existing = editingSnagId ? snags.find((s) => s.id === editingSnagId) : null;
 
-    const snagRecord: SnagItem = {
-      id: existing?.id || `snag_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      snagCode,
-      siteName: formSite,
-      unitName: formUnit.trim() || "General",
-      floorName: formFloor.trim() || "General",
-      area: formArea.trim() || "Site Area",
-      description: formDescription.trim(),
-      trade: formTrade.trim() || "General",
-      severity: formSeverity,
-      status: formStatus,
-      assignedTo: formAssignedTo.trim(),
-      reportedBy: existing?.reportedBy || "Site Inspector",
-      notes: formNotes.trim(),
-      photos: formPhotos.slice(0, 6),
-      photoCaptions: formCaptions.slice(0, 6),
-      createdAt: existing?.createdAt || nowIso,
-      updatedAt: nowIso,
-      resolvedAt:
-        formStatus === "Resolved"
-          ? existing?.resolvedAt || nowIso
-          : undefined,
-    };
+      // Compute next sequential code safely even if earlier snags were deleted
+      let maxNum = 0;
+      snags.forEach((s) => {
+        const m = /^SNG-(\d+)$/i.exec(s.snagCode || "");
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+        }
+      });
+      const nextNumber = Math.max(snags.length, maxNum) + 1;
+      const snagCode =
+        existing?.snagCode || `SNG-${String(nextNumber).padStart(3, "0")}`;
 
-    onSaveSnag(snagRecord);
-    stopCamera();
-    setIsFormOpen(false);
-    onShowToast?.(
-      existing ? `Updated ${snagRecord.snagCode}` : `Recorded ${snagRecord.snagCode}`,
-      "success"
-    );
+      const snagRecord: SnagItem = {
+        id: existing?.id || `snag_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        snagCode,
+        siteName: formSite,
+        unitName: formUnit.trim() || "General",
+        floorName: formFloor.trim() || "General",
+        area: formArea.trim() || "Site Area",
+        description: formDescription.trim(),
+        trade: formTrade.trim() || "General",
+        severity: formSeverity,
+        status: formStatus,
+        assignedTo: formAssignedTo.trim(),
+        reportedBy: existing?.reportedBy || "Site Inspector",
+        notes: formNotes.trim(),
+        photos: formPhotos.slice(0, 6),
+        photoCaptions: formCaptions.slice(0, 6),
+        createdAt: existing?.createdAt || nowIso,
+        updatedAt: nowIso,
+        resolvedAt:
+          formStatus === "Resolved"
+            ? existing?.resolvedAt || nowIso
+            : undefined,
+      };
+
+      onSaveSnag(snagRecord);
+      stopCamera();
+      setIsFormOpen(false);
+      onShowToast?.(
+        existing ? `Updated ${snagRecord.snagCode}` : `Recorded ${snagRecord.snagCode}`,
+        "success"
+      );
+    } finally {
+      setTimeout(() => {
+        isSavingSnagRef.current = false;
+        setIsSavingSnag(false);
+      }, 300);
+    }
   };
 
   const handleQuickStatusCycle = (snag: SnagItem) => {
+    if (!cooldownRef.current.acquire(`cycleSnag:${snag.id}`, 350)) return;
     const order: SnagStatus[] = ["Open", "In Progress", "Resolved"];
     const nextStatus = order[(order.indexOf(snag.status) + 1) % order.length];
     const nowIso = new Date().toISOString();
@@ -274,6 +306,8 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
   };
 
   const handleExportPdf = async () => {
+    if (isExportingPdf) return;
+    if (!cooldownRef.current.acquire("exportSnagsPdf", 1200)) return;
     if (filteredSnags.length === 0) {
       onShowToast?.("No snags in current view to export", "info");
       return;
@@ -669,7 +703,10 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onDeleteSnag(snag.id)}
+                    onClick={() => {
+                      if (!cooldownRef.current.acquire(`deleteSnag:${snag.id}`, 500)) return;
+                      onDeleteSnag(snag.id);
+                    }}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer min-h-[34px] min-w-[34px] flex items-center justify-center"
                     title="Delete snag"
                   >
@@ -980,10 +1017,17 @@ export const SnagsView: React.FC<SnagsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer min-h-[44px]"
+                  disabled={isSavingSnag}
+                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer min-h-[44px]"
                 >
                   <Check className="w-4 h-4" />
-                  <span>{editingSnagId ? "Save Changes" : "Save Snag Record"}</span>
+                  <span>
+                    {isSavingSnag
+                      ? "Saving..."
+                      : editingSnagId
+                      ? "Save Changes"
+                      : "Save Snag Record"}
+                  </span>
                 </button>
               </div>
             </form>

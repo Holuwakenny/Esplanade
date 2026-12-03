@@ -38,6 +38,7 @@ import { compressImageFile } from "../utils/imageCompressor";
 import { generateSimpleDailyReportPdf } from "../utils/dailyReportPdfGenerator";
 import { isItemInReportPeriod } from "../utils/dateUtils";
 import { getSitePlans } from "../lib/plansUtils";
+import { ActionCooldown } from "../utils/actionLock";
 
 interface SimpleDailyReportViewProps {
   reports: DailyReportRecord[];
@@ -118,6 +119,9 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
   const [isUploadingNewPhotos, setIsUploadingNewPhotos] = useState<boolean>(false);
 
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isAddingTask, setIsAddingTask] = useState<boolean>(false);
+  const [isPulling, setIsPulling] = useState<boolean>(false);
   const [lastSavedNotice, setLastSavedNotice] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{
     photos: string[];
@@ -128,11 +132,65 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
   const generalFileInputRef = useRef<HTMLInputElement | null>(null);
   const newEntryPhotoInputRef = useRef<HTMLInputElement | null>(null);
   const sitePickerRef = useRef<HTMLDivElement | null>(null);
+  const cooldownRef = useRef<ActionCooldown>(new ActionCooldown());
+
+  // Always-current synchronous mirror so concurrent blur / add / photo / save events NEVER use stale closure values
+  const draftRef = useRef({
+    reportPeriod,
+    selectedSite,
+    includedSites,
+    selectedDate,
+    weather,
+    preparedBy,
+    totalWorkers,
+    entries,
+    challenges,
+    nextDayPlan,
+    photos,
+    photoCaptions,
+    includeScopeSummary,
+    includePlans,
+  });
+  draftRef.current = {
+    reportPeriod,
+    selectedSite,
+    includedSites,
+    selectedDate,
+    weather,
+    preparedBy,
+    totalWorkers,
+    entries,
+    challenges,
+    nextDayPlan,
+    photos,
+    photoCaptions,
+    includeScopeSummary,
+    includePlans,
+  };
 
   // Sync external initialPeriod if user jumps here from Weekly/Monthly menu
   useEffect(() => {
     setReportPeriod(initialPeriod);
   }, [initialPeriod]);
+
+  // Sync external Header site filter changes cleanly when switching sites outside this tab
+  const prevExternalScopeRef = useRef<string>(`${activeSiteName}::${selectedSites.join(",")}`);
+  useEffect(() => {
+    const scopeSig = `${activeSiteName}::${selectedSites.join(",")}`;
+    if (scopeSig === prevExternalScopeRef.current) return;
+    prevExternalScopeRef.current = scopeSig;
+    if (selectedSites.length > 0 && sitesData[selectedSites[0]]) {
+      setIncludedSites(selectedSites);
+      if (!selectedSites.includes(draftRef.current.selectedSite)) {
+        setSelectedSite(selectedSites[0]);
+      }
+    } else if (activeSiteName && activeSiteName !== "all" && sitesData[activeSiteName]) {
+      setIncludedSites([activeSiteName]);
+      setSelectedSite(activeSiteName);
+    } else if (activeSiteName === "all" && allSitesList.length > 0) {
+      setIncludedSites([...allSitesList]);
+    }
+  }, [activeSiteName, selectedSites, sitesData, allSitesList]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -147,35 +205,80 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
   const reportId = `${encodeSiteDocId(selectedSite)}__${selectedDate}__${reportPeriod}`;
   const legacyDailyId = `${encodeSiteDocId(selectedSite)}__${selectedDate}`;
 
-  const lastLoadedSyncKeyRef = useRef<string>("");
+  const lastLoadedSlotRef = useRef<string>("");
+  const lastLoadedUpdatedAtRef = useRef<number>(0);
+  const lastLocalSaveAtRef = useRef<number>(0);
   const isDirtyRef = useRef<boolean>(false);
 
   useEffect(() => {
+    const slotKey = `${selectedSite}::${selectedDate}::${reportPeriod}`;
     const existing =
       reports.find((r) => r.id === reportId) ||
       (reportPeriod === "daily" ? reports.find((r) => r.id === legacyDailyId) : undefined);
 
-    const activeId = existing?.id || reportId;
-    const syncKey = `${activeId}::${existing?.updatedAt || "empty"}`;
-    const isSameReport =
-      lastLoadedSyncKeyRef.current.startsWith(`${reportId}::`) ||
-      lastLoadedSyncKeyRef.current.startsWith(`${legacyDailyId}::`);
+    const existingUpdatedMs = existing?.updatedAt ? Date.parse(existing.updatedAt) || 0 : 0;
+    const isSameSlot = lastLoadedSlotRef.current === slotKey;
 
-    if (isSameReport && isDirtyRef.current) return;
-    if (lastLoadedSyncKeyRef.current === syncKey) return;
+    if (isSameSlot) {
+      if (isDirtyRef.current) return;
+      if (!existing) {
+        // Never wipe locally created unsaved entries just because a background snapshot didn't include the draft yet
+        return;
+      }
+      if (existingUpdatedMs <= Math.max(lastLoadedUpdatedAtRef.current, lastLocalSaveAtRef.current)) {
+        return;
+      }
+    }
 
-    lastLoadedSyncKeyRef.current = syncKey;
+    lastLoadedSlotRef.current = slotKey;
+    lastLoadedUpdatedAtRef.current = existingUpdatedMs;
     isDirtyRef.current = false;
 
     if (existing) {
-      setWeather(existing.weather || "Sunny");
-      setPreparedBy(existing.preparedBy || "Kehinde Fadogba(Arc.)");
-      setTotalWorkers(existing.totalWorkers ?? 0);
-      setEntries(existing.entries || []);
-      setChallenges(existing.challenges || "");
-      setNextDayPlan(existing.nextDayPlan || "");
-      setPhotos(existing.photos || []);
-      setPhotoCaptions(existing.photoCaptions || (existing.photos || []).map(() => ""));
+      const nextWeather = existing.weather || "Sunny";
+      const nextPreparedBy = existing.preparedBy || "Kehinde Fadogba(Arc.)";
+      const nextWorkers = existing.totalWorkers ?? 0;
+      const nextEntries = existing.entries || [];
+      const nextChallenges = existing.challenges || "";
+      const nextPlan = existing.nextDayPlan || "";
+      const nextPhotos = existing.photos || [];
+      const nextCaptions = existing.photoCaptions || nextPhotos.map(() => "");
+      const nextIncluded =
+        existing.selectedSites && existing.selectedSites.length > 0
+          ? existing.selectedSites
+          : draftRef.current.includedSites;
+      const nextScopeSummary =
+        existing.includeScopeSummary !== undefined
+          ? existing.includeScopeSummary
+          : draftRef.current.includeScopeSummary;
+      const nextIncludePlans =
+        existing.includePlans !== undefined
+          ? existing.includePlans
+          : draftRef.current.includePlans;
+
+      draftRef.current = {
+        ...draftRef.current,
+        weather: nextWeather,
+        preparedBy: nextPreparedBy,
+        totalWorkers: nextWorkers,
+        entries: nextEntries,
+        challenges: nextChallenges,
+        nextDayPlan: nextPlan,
+        photos: nextPhotos,
+        photoCaptions: nextCaptions,
+        includedSites: nextIncluded,
+        includeScopeSummary: nextScopeSummary,
+        includePlans: nextIncludePlans,
+      };
+
+      setWeather(nextWeather);
+      setPreparedBy(nextPreparedBy);
+      setTotalWorkers(nextWorkers);
+      setEntries(nextEntries);
+      setChallenges(nextChallenges);
+      setNextDayPlan(nextPlan);
+      setPhotos(nextPhotos);
+      setPhotoCaptions(nextCaptions);
       if (existing.selectedSites && existing.selectedSites.length > 0) {
         setIncludedSites(existing.selectedSites);
       }
@@ -186,6 +289,16 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
         setIncludePlans(existing.includePlans);
       }
     } else {
+      draftRef.current = {
+        ...draftRef.current,
+        weather: "Sunny",
+        totalWorkers: 0,
+        entries: [],
+        challenges: "",
+        nextDayPlan: "",
+        photos: [],
+        photoCaptions: [],
+      };
       setWeather("Sunny");
       setTotalWorkers(0);
       setEntries([]);
@@ -194,7 +307,7 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
       setPhotos([]);
       setPhotoCaptions([]);
     }
-  }, [reportId, legacyDailyId, reportPeriod, reports]);
+  }, [reportId, legacyDailyId, selectedSite, selectedDate, reportPeriod, reports]);
 
   // Integrated main-report intelligence computed live across selected sites + chosen period
   const scopeStats = useMemo(() => {
@@ -268,45 +381,57 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
   );
 
   const buildCurrentRecord = (override?: Partial<DailyReportRecord>): DailyReportRecord => {
+    const cur = draftRef.current;
+    const curReportId = `${encodeSiteDocId(cur.selectedSite)}__${cur.selectedDate}__${cur.reportPeriod}`;
+    const curLegacyId = `${encodeSiteDocId(cur.selectedSite)}__${cur.selectedDate}`;
     const existing =
-      reports.find((r) => r.id === reportId) ||
-      (reportPeriod === "daily" ? reports.find((r) => r.id === legacyDailyId) : undefined);
+      reports.find((r) => r.id === curReportId) ||
+      (cur.reportPeriod === "daily" ? reports.find((r) => r.id === curLegacyId) : undefined);
     const nowIso = new Date().toISOString();
     return {
-      id: existing?.id || (reportPeriod === "daily" ? legacyDailyId : reportId),
-      siteName: selectedSite,
-      selectedSites: includedSites,
-      reportPeriod,
-      date: selectedDate,
-      weather,
-      preparedBy: preparedBy.trim() || "Site Coordinator",
-      totalWorkers: Number(totalWorkers) || 0,
-      entries,
-      challenges,
-      nextDayPlan,
-      photos,
-      photoCaptions,
-      includeScopeSummary,
-      includePlans,
+      id: existing?.id || (cur.reportPeriod === "daily" ? curLegacyId : curReportId),
+      siteName: cur.selectedSite,
+      selectedSites: cur.includedSites,
+      reportPeriod: cur.reportPeriod,
+      date: cur.selectedDate,
+      weather: cur.weather,
+      preparedBy: cur.preparedBy.trim() || "Site Coordinator",
+      totalWorkers: Number(cur.totalWorkers) || 0,
+      entries: cur.entries,
+      challenges: cur.challenges,
+      nextDayPlan: cur.nextDayPlan,
+      photos: cur.photos,
+      photoCaptions: cur.photoCaptions,
+      includeScopeSummary: cur.includeScopeSummary,
+      includePlans: cur.includePlans,
       createdAt: existing?.createdAt || nowIso,
       updatedAt: nowIso,
       ...override,
     };
   };
 
-  const handleSave = async (customRecord?: DailyReportRecord) => {
+  const handleSave = async (customRecord?: DailyReportRecord, showManualToast: boolean = false) => {
     const record = customRecord || buildCurrentRecord();
+    const saveTs = Date.parse(record.updatedAt) || Date.now();
+    lastLocalSaveAtRef.current = saveTs;
+    lastLoadedUpdatedAtRef.current = saveTs;
     isDirtyRef.current = false;
-    lastLoadedSyncKeyRef.current = `${record.id}::${record.updatedAt}`;
-    await onSaveReport(record);
-    setLastSavedNotice(
-      `Synced ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-    );
-    if (!customRecord) {
-      onShowToast?.(
-        `${reportPeriod.charAt(0).toUpperCase() + reportPeriod.slice(1)} report saved & synced`,
-        "success"
+
+    if (showManualToast) setIsSaving(true);
+    try {
+      await onSaveReport(record);
+      setLastSavedNotice(
+        `Synced ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
       );
+      if (showManualToast) {
+        const p = record.reportPeriod || "daily";
+        onShowToast?.(
+          `${p.charAt(0).toUpperCase()}${p.slice(1)} report saved & synced`,
+          "success"
+        );
+      }
+    } finally {
+      if (showManualToast) setIsSaving(false);
     }
   };
 
@@ -337,13 +462,14 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
     try {
       const fileList = (Array.from(files) as File[]).slice(0, 3);
       const compressed = await Promise.all(fileList.map((f) => compressImageFile(f, 760, 0.65)));
-      const nextEntries = entries.map((item) => {
+      const nextEntries = draftRef.current.entries.map((item) => {
         if (item.id !== entryId) return item;
         const mergedPhotos = [...(item.photos || []), ...compressed].slice(0, 3);
         return { ...item, photos: mergedPhotos };
       });
+      draftRef.current.entries = nextEntries;
       setEntries(nextEntries);
-      handleSave(buildCurrentRecord({ entries: nextEntries }));
+      await handleSave(buildCurrentRecord({ entries: nextEntries }));
       onShowToast?.("Photo attached to task", "success");
     } catch {
       onShowToast?.("Failed to attach photo", "error");
@@ -353,175 +479,214 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
   };
 
   const handleRemovePhotoFromEntry = (entryId: string, photoIdx: number) => {
-    const nextEntries = entries.map((item) => {
+    if (!cooldownRef.current.acquire(`rmPhoto:${entryId}:${photoIdx}`, 350)) return;
+    const nextEntries = draftRef.current.entries.map((item) => {
       if (item.id !== entryId) return item;
       const filtered = (item.photos || []).filter((_, i) => i !== photoIdx);
       return { ...item, photos: filtered };
     });
+    draftRef.current.entries = nextEntries;
     setEntries(nextEntries);
-    handleSave(buildCurrentRecord({ entries: nextEntries }));
+    void handleSave(buildCurrentRecord({ entries: nextEntries }));
   };
 
   const handleAddEntry = () => {
-    if (!newDesc.trim()) return;
+    const trimmedDesc = newDesc.trim();
+    if (!trimmedDesc) return;
+    if (!cooldownRef.current.acquire("addEntry", 500)) return;
+
+    setIsAddingTask(true);
+    const attachedPhotos = newEntryPhotos.length > 0 ? [...newEntryPhotos] : [];
     const item: DailyWorkEntry = {
-      id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       location: newLocation.trim() || "General Area",
-      description: newDesc.trim(),
+      description: trimmedDesc,
       trade: newTrade.trim() || "General",
       status: newStatus,
-      photos: newEntryPhotos.length > 0 ? newEntryPhotos : [],
+      photos: attachedPhotos,
     };
-    const nextEntries = [...entries, item];
-    setEntries(nextEntries);
+
+    // Clear composer fields immediately so another keystroke or click cannot duplicate
     setNewLocation("");
     setNewDesc("");
     setNewEntryPhotos([]);
-    handleSave(buildCurrentRecord({ entries: nextEntries }));
+
+    const nextEntries = [...draftRef.current.entries, item];
+    draftRef.current.entries = nextEntries;
+    setEntries(nextEntries);
+
+    void handleSave(buildCurrentRecord({ entries: nextEntries })).finally(() => {
+      setIsAddingTask(false);
+    });
+    onShowToast?.("Task added to report", "success");
   };
 
   const handleRemoveEntry = (id: string) => {
-    const nextEntries = entries.filter((e) => e.id !== id);
+    if (!cooldownRef.current.acquire(`removeEntry:${id}`, 450)) return;
+    const nextEntries = draftRef.current.entries.filter((e) => e.id !== id);
+    draftRef.current.entries = nextEntries;
     setEntries(nextEntries);
-    handleSave(buildCurrentRecord({ entries: nextEntries }));
+    void handleSave(buildCurrentRecord({ entries: nextEntries }));
   };
 
   const handleCycleEntryStatus = (id: string) => {
+    if (!cooldownRef.current.acquire(`cycleEntry:${id}`, 260)) return;
     const order: DailyWorkEntry["status"][] = ["Done", "Ongoing", "Blocked"];
-    const nextEntries = entries.map((e) => {
+    const nextEntries = draftRef.current.entries.map((e) => {
       if (e.id !== id) return e;
       return { ...e, status: order[(order.indexOf(e.status) + 1) % order.length] };
     });
+    draftRef.current.entries = nextEntries;
     setEntries(nextEntries);
-    handleSave(buildCurrentRecord({ entries: nextEntries }));
+    void handleSave(buildCurrentRecord({ entries: nextEntries }));
   };
 
   // Integrated Auto-Pull: Pulls period works WITH their photos + snags WITH their photos + open action plans
   const handlePullPeriodActivity = () => {
-    const sitesToScan = includedSites.length > 0 ? includedSites : [selectedSite];
-    const existingDescs = new Set(entries.map((e) => e.description.toLowerCase()));
-    const importedEntries: DailyWorkEntry[] = [];
-    const issueLines: string[] = [];
-    const nextPlanLines: string[] = [];
+    if (!cooldownRef.current.acquire("pullActivity", 700)) return;
+    setIsPulling(true);
 
-    sitesToScan.forEach((sName) => {
-      const siteData = sitesData[sName] || {};
+    try {
+      const cur = draftRef.current;
+      const sitesToScan = cur.includedSites.length > 0 ? cur.includedSites : [cur.selectedSite];
+      const existingDescs = new Set(cur.entries.map((e) => e.description.toLowerCase()));
+      const existingSourceWorkIds = new Set(
+        cur.entries.map((e) => e.sourceWorkId).filter(Boolean) as string[]
+      );
+      const existingEntryIds = new Set(cur.entries.map((e) => e.id));
+      const importedEntries: DailyWorkEntry[] = [];
+      const issueLines: string[] = [];
+      const nextPlanLines: string[] = [];
 
-      Object.entries(siteData).forEach(([unitName, floors]) => {
-        if (unitName.startsWith("_")) return;
-        Object.entries(floors || {}).forEach(([floorName, items]) => {
-          (items as WorkItem[]).forEach((item) => {
-            const inPeriod = isItemInReportPeriod(item.updatedAt, reportPeriod, selectedDate);
-            if (inPeriod || item.status === "In Progress") {
-              const descText = `${item.area ? item.area + ": " : ""}${item.work}`;
-              if (!existingDescs.has(descText.toLowerCase())) {
-                importedEntries.push({
-                  id: `imp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-                  location:
-                    sitesToScan.length > 1
-                      ? `${sName} · ${unitName} · ${floorName}`
-                      : `${unitName} · ${floorName}`,
-                  description: descText,
-                  trade: item.trade || "General",
-                  status: item.status === "Completed" ? "Done" : "Ongoing",
-                  priority: item.priority,
-                  photos: Array.isArray(item.photos) ? item.photos.slice(0, 3) : [],
-                  sourceWorkId: item.id,
-                });
-                existingDescs.add(descText.toLowerCase());
+      sitesToScan.forEach((sName) => {
+        const siteData = sitesData[sName] || {};
+
+        Object.entries(siteData).forEach(([unitName, floors]) => {
+          if (unitName.startsWith("_")) return;
+          Object.entries(floors || {}).forEach(([floorName, items]) => {
+            (items as WorkItem[]).forEach((item) => {
+              const inPeriod = isItemInReportPeriod(item.updatedAt, cur.reportPeriod, cur.selectedDate);
+              if (inPeriod || item.status === "In Progress") {
+                const descText = `${item.area ? item.area + ": " : ""}${item.work}`;
+                const alreadyPulled =
+                  (item.id && existingSourceWorkIds.has(item.id)) ||
+                  existingDescs.has(descText.toLowerCase());
+                if (!alreadyPulled) {
+                  importedEntries.push({
+                    id: `imp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                    location:
+                      sitesToScan.length > 1
+                        ? `${sName} · ${unitName} · ${floorName}`
+                        : `${unitName} · ${floorName}`,
+                    description: descText,
+                    trade: item.trade || "General",
+                    status: item.status === "Completed" ? "Done" : "Ongoing",
+                    priority: item.priority,
+                    photos: Array.isArray(item.photos) ? item.photos.slice(0, 3) : [],
+                    sourceWorkId: item.id,
+                  });
+                  existingDescs.add(descText.toLowerCase());
+                  if (item.id) existingSourceWorkIds.add(item.id);
+                }
               }
-            }
+            });
           });
         });
+
+        snags
+          .filter((s) => s.siteName === sName)
+          .forEach((s) => {
+            const snagInPeriod =
+              isItemInReportPeriod(s.updatedAt, cur.reportPeriod, cur.selectedDate) ||
+              isItemInReportPeriod(s.createdAt, cur.reportPeriod, cur.selectedDate) ||
+              s.status !== "Resolved";
+            if (!snagInPeriod) return;
+            const descText = `[Snag ${s.snagCode}] ${s.description}`;
+            const snagEntryId = `snagimp_${s.id}`;
+            if (!existingEntryIds.has(snagEntryId) && !existingDescs.has(descText.toLowerCase())) {
+              importedEntries.push({
+                id: snagEntryId,
+                location:
+                  sitesToScan.length > 1
+                    ? `${sName} · ${s.unitName} · ${s.floorName}`
+                    : `${s.unitName} · ${s.floorName}`,
+                description: descText,
+                trade: s.trade || "General",
+                status: s.status === "Resolved" ? "Done" : "Ongoing",
+                photos: Array.isArray(s.photos) ? s.photos.slice(0, 3) : [],
+              });
+              existingEntryIds.add(snagEntryId);
+              existingDescs.add(descText.toLowerCase());
+            }
+          });
+
+        const plans = getSitePlans(sitesData, sName);
+        plans.issuesAndChallenges
+          .filter((p) => p.status !== "Resolved" && p.status !== "Completed")
+          .slice(0, 4)
+          .forEach((p) => {
+            const line = sitesToScan.length > 1 ? `[${sName}] ${p.title}` : p.title;
+            if (!cur.challenges.includes(line)) issueLines.push(`• ${line}`);
+          });
+
+        const targetPlanBucket =
+          cur.reportPeriod === "weekly"
+            ? plans.weeklyPlan
+            : cur.reportPeriod === "monthly"
+            ? plans.monthlyPlan
+            : plans.nextDayPlan;
+
+        targetPlanBucket
+          .filter((p) => p.status !== "Completed" && p.status !== "Resolved")
+          .slice(0, 4)
+          .forEach((p) => {
+            const line = sitesToScan.length > 1 ? `[${sName}] ${p.title}` : p.title;
+            if (!cur.nextDayPlan.includes(line)) nextPlanLines.push(`• ${line}`);
+          });
       });
 
-      // Pull Snags for this site/period WITH their photos attached directly on the task row
-      snags
-        .filter((s) => s.siteName === sName)
-        .forEach((s) => {
-          const snagInPeriod =
-            isItemInReportPeriod(s.updatedAt, reportPeriod, selectedDate) ||
-            isItemInReportPeriod(s.createdAt, reportPeriod, selectedDate) ||
-            s.status !== "Resolved";
-          if (!snagInPeriod) return;
-          const descText = `[Snag ${s.snagCode}] ${s.description}`;
-          if (!existingDescs.has(descText.toLowerCase())) {
-            importedEntries.push({
-              id: `snagimp_${s.id}`,
-              location:
-                sitesToScan.length > 1
-                  ? `${sName} · ${s.unitName} · ${s.floorName}`
-                  : `${s.unitName} · ${s.floorName}`,
-              description: descText,
-              trade: s.trade || "General",
-              status: s.status === "Resolved" ? "Done" : "Ongoing",
-              photos: Array.isArray(s.photos) ? s.photos.slice(0, 3) : [],
-            });
-            existingDescs.add(descText.toLowerCase());
-          }
-        });
+      if (importedEntries.length === 0 && issueLines.length === 0 && nextPlanLines.length === 0) {
+        onShowToast?.(
+          `Nothing new to import for the selected ${cur.reportPeriod} scope`,
+          "info"
+        );
+        return;
+      }
 
-      // Pull open challenges & next-day plan from Site Action Plans
-      const plans = getSitePlans(sitesData, sName);
-      plans.issuesAndChallenges
-        .filter((p) => p.status !== "Resolved" && p.status !== "Completed")
-        .slice(0, 4)
-        .forEach((p) => {
-          const line = sitesToScan.length > 1 ? `[${sName}] ${p.title}` : p.title;
-          if (!challenges.includes(line)) issueLines.push(`• ${line}`);
-        });
+      const nextEntries = [...cur.entries, ...importedEntries];
+      const nextChallenges =
+        issueLines.length > 0
+          ? [cur.challenges.trim(), issueLines.join("\n")].filter(Boolean).join("\n")
+          : cur.challenges;
+      const nextPlanText =
+        nextPlanLines.length > 0
+          ? [cur.nextDayPlan.trim(), nextPlanLines.join("\n")].filter(Boolean).join("\n")
+          : cur.nextDayPlan;
 
-      const targetPlanBucket =
-        reportPeriod === "weekly"
-          ? plans.weeklyPlan
-          : reportPeriod === "monthly"
-          ? plans.monthlyPlan
-          : plans.nextDayPlan;
+      draftRef.current.entries = nextEntries;
+      draftRef.current.challenges = nextChallenges;
+      draftRef.current.nextDayPlan = nextPlanText;
 
-      targetPlanBucket
-        .filter((p) => p.status !== "Completed" && p.status !== "Resolved")
-        .slice(0, 4)
-        .forEach((p) => {
-          const line = sitesToScan.length > 1 ? `[${sName}] ${p.title}` : p.title;
-          if (!nextDayPlan.includes(line)) nextPlanLines.push(`• ${line}`);
-        });
-    });
+      setEntries(nextEntries);
+      setChallenges(nextChallenges);
+      setNextDayPlan(nextPlanText);
 
-    if (importedEntries.length === 0 && issueLines.length === 0 && nextPlanLines.length === 0) {
-      onShowToast?.(
-        `Nothing new to import for the selected ${reportPeriod} scope`,
-        "info"
+      void handleSave(
+        buildCurrentRecord({
+          entries: nextEntries,
+          challenges: nextChallenges,
+          nextDayPlan: nextPlanText,
+        })
       );
-      return;
+
+      const photosPulled = importedEntries.reduce((acc, e) => acc + (e.photos?.length || 0), 0);
+      onShowToast?.(
+        `Imported ${importedEntries.length} task(s) with ${photosPulled} photo(s)`,
+        "success"
+      );
+    } finally {
+      setTimeout(() => setIsPulling(false), 350);
     }
-
-    const nextEntries = [...entries, ...importedEntries];
-    const nextChallenges =
-      issueLines.length > 0
-        ? [challenges.trim(), issueLines.join("\n")].filter(Boolean).join("\n")
-        : challenges;
-    const nextPlanText =
-      nextPlanLines.length > 0
-        ? [nextDayPlan.trim(), nextPlanLines.join("\n")].filter(Boolean).join("\n")
-        : nextDayPlan;
-
-    setEntries(nextEntries);
-    setChallenges(nextChallenges);
-    setNextDayPlan(nextPlanText);
-
-    handleSave(
-      buildCurrentRecord({
-        entries: nextEntries,
-        challenges: nextChallenges,
-        nextDayPlan: nextPlanText,
-      })
-    );
-
-    const photosPulled = importedEntries.reduce((acc, e) => acc + (e.photos?.length || 0), 0);
-    onShowToast?.(
-      `Imported ${importedEntries.length} task(s) with ${photosPulled} photo(s)`,
-      "success"
-    );
   };
 
   const handleGeneralPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -532,11 +697,16 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
       const compressed = await Promise.all(
         fileList.slice(0, 6).map((f) => compressImageFile(f, 780, 0.65))
       );
-      const nextPhotos = [...photos, ...compressed].slice(0, 8);
-      const nextCaptions = [...photoCaptions, ...compressed.map(() => "")].slice(0, 8);
+      const nextPhotos = [...draftRef.current.photos, ...compressed].slice(0, 8);
+      const nextCaptions = [
+        ...draftRef.current.photoCaptions,
+        ...compressed.map(() => ""),
+      ].slice(0, 8);
+      draftRef.current.photos = nextPhotos;
+      draftRef.current.photoCaptions = nextCaptions;
       setPhotos(nextPhotos);
       setPhotoCaptions(nextCaptions);
-      handleSave(buildCurrentRecord({ photos: nextPhotos, photoCaptions: nextCaptions }));
+      void handleSave(buildCurrentRecord({ photos: nextPhotos, photoCaptions: nextCaptions }));
     } catch {
       onShowToast?.("Failed to upload photo", "error");
     } finally {
@@ -557,6 +727,7 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
   };
 
   const handleDownloadPdf = async () => {
+    if (isExporting || !cooldownRef.current.acquire("downloadPdf", 800)) return;
     setIsExporting(true);
     try {
       const record = buildCurrentRecord();
@@ -564,10 +735,10 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
       await generateSimpleDailyReportPdf({
         report: record,
         sitesData,
-        period: reportPeriod,
-        includedSites,
-        includeScopeSummary,
-        includePlans,
+        period: draftRef.current.reportPeriod,
+        includedSites: draftRef.current.includedSites,
+        includeScopeSummary: draftRef.current.includeScopeSummary,
+        includePlans: draftRef.current.includePlans,
       });
       onShowToast?.("Report PDF downloaded!", "success");
     } catch (err) {
@@ -607,21 +778,26 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              disabled={isPulling}
               onClick={handlePullPeriodActivity}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] whitespace-nowrap"
               title="Pull matching works, snags with photos, and open action plans"
             >
               <Sparkles className="w-4 h-4" />
-              <span>Pull Works & Photos</span>
+              <span>{isPulling ? "Importing..." : "Pull Works & Photos"}</span>
             </button>
 
             <button
               type="button"
-              onClick={() => handleSave()}
-              className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] whitespace-nowrap"
+              disabled={isSaving}
+              onClick={() => {
+                if (!cooldownRef.current.acquire("manualSave", 500)) return;
+                void handleSave(undefined, true);
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] whitespace-nowrap"
             >
               <Check className="w-4 h-4" />
-              <span>Save</span>
+              <span>{isSaving ? "Saving..." : "Save"}</span>
             </button>
 
             <button
@@ -965,8 +1141,9 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
                   key={value}
                   type="button"
                   onClick={() => {
+                    draftRef.current.weather = value;
                     setWeather(value);
-                    handleSave(buildCurrentRecord({ weather: value }));
+                    void handleSave(buildCurrentRecord({ weather: value }));
                   }}
                   className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl border text-xs font-semibold cursor-pointer transition-colors min-h-[52px] ${
                     weather === value
@@ -989,9 +1166,10 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const next = Math.max(0, totalWorkers - 1);
+                  const next = Math.max(0, draftRef.current.totalWorkers - 1);
+                  draftRef.current.totalWorkers = next;
                   setTotalWorkers(next);
-                  handleSave(buildCurrentRecord({ totalWorkers: next }));
+                  void handleSave(buildCurrentRecord({ totalWorkers: next }));
                 }}
                 className="w-11 h-11 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold text-lg text-slate-700 cursor-pointer"
               >
@@ -1004,19 +1182,24 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
                   min={0}
                   value={totalWorkers}
                   onChange={(e) => {
+                    const nextVal = Math.max(0, Number(e.target.value) || 0);
                     isDirtyRef.current = true;
-                    setTotalWorkers(Math.max(0, Number(e.target.value) || 0));
+                    draftRef.current.totalWorkers = nextVal;
+                    setTotalWorkers(nextVal);
                   }}
-                  onBlur={() => handleSave()}
+                  onBlur={() => {
+                    if (isDirtyRef.current) void handleSave();
+                  }}
                   className="w-full pl-9 pr-3 py-2.5 border border-slate-200 rounded-xl text-sm font-bold text-center tabular-nums min-h-[44px]"
                 />
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  const next = totalWorkers + 1;
+                  const next = draftRef.current.totalWorkers + 1;
+                  draftRef.current.totalWorkers = next;
                   setTotalWorkers(next);
-                  handleSave(buildCurrentRecord({ totalWorkers: next }));
+                  void handleSave(buildCurrentRecord({ totalWorkers: next }));
                 }}
                 className="w-11 h-11 rounded-xl bg-slate-100 hover:bg-slate-200 font-bold text-lg text-slate-700 cursor-pointer"
               >
@@ -1034,9 +1217,12 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
               value={preparedBy}
               onChange={(e) => {
                 isDirtyRef.current = true;
+                draftRef.current.preparedBy = e.target.value;
                 setPreparedBy(e.target.value);
               }}
-              onBlur={() => handleSave()}
+              onBlur={() => {
+                if (isDirtyRef.current) void handleSave();
+              }}
               placeholder="Supervisor name"
               className="w-full p-2.5 border border-slate-200 rounded-xl text-sm font-medium text-slate-800 min-h-[44px]"
             />
@@ -1143,11 +1329,11 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
             <button
               type="button"
               onClick={handleAddEntry}
-              disabled={!newDesc.trim()}
+              disabled={!newDesc.trim() || isAddingTask}
               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px]"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Task</span>
+              <span>{isAddingTask ? "Adding..." : "Add Task"}</span>
             </button>
           </div>
         </div>
@@ -1296,9 +1482,12 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
             value={challenges}
             onChange={(e) => {
               isDirtyRef.current = true;
+              draftRef.current.challenges = e.target.value;
               setChallenges(e.target.value);
             }}
-            onBlur={() => handleSave()}
+            onBlur={() => {
+              if (isDirtyRef.current) void handleSave();
+            }}
             placeholder="e.g. Waiting for granite delivery for Unit 4 kitchen..."
             className="w-full p-3 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
           />
@@ -1313,9 +1502,12 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
             value={nextDayPlan}
             onChange={(e) => {
               isDirtyRef.current = true;
+              draftRef.current.nextDayPlan = e.target.value;
               setNextDayPlan(e.target.value);
             }}
-            onBlur={() => handleSave()}
+            onBlur={() => {
+              if (isDirtyRef.current) void handleSave();
+            }}
             placeholder="e.g. Complete second-coat painting in Unit 2 and test water pressure..."
             className="w-full p-3 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
           />
@@ -1370,11 +1562,14 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const nextP = photos.filter((_, i) => i !== idx);
-                      const nextC = photoCaptions.filter((_, i) => i !== idx);
+                      if (!cooldownRef.current.acquire(`rmGenPhoto:${idx}`, 350)) return;
+                      const nextP = draftRef.current.photos.filter((_, i) => i !== idx);
+                      const nextC = draftRef.current.photoCaptions.filter((_, i) => i !== idx);
+                      draftRef.current.photos = nextP;
+                      draftRef.current.photoCaptions = nextC;
                       setPhotos(nextP);
                       setPhotoCaptions(nextC);
-                      handleSave(buildCurrentRecord({ photos: nextP, photoCaptions: nextC }));
+                      void handleSave(buildCurrentRecord({ photos: nextP, photoCaptions: nextC }));
                     }}
                     className="absolute top-1.5 right-1.5 p-1.5 bg-rose-600 text-white rounded-lg cursor-pointer"
                   >
@@ -1386,9 +1581,14 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
                   value={photoCaptions[idx] || ""}
                   onChange={(e) => {
                     const val = e.target.value;
-                    setPhotoCaptions((prev) => prev.map((c, i) => (i === idx ? val : c)));
+                    isDirtyRef.current = true;
+                    const nextC = draftRef.current.photoCaptions.map((c, i) => (i === idx ? val : c));
+                    draftRef.current.photoCaptions = nextC;
+                    setPhotoCaptions(nextC);
                   }}
-                  onBlur={() => handleSave()}
+                  onBlur={() => {
+                    if (isDirtyRef.current) void handleSave();
+                  }}
                   placeholder={`Caption #${idx + 1}`}
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg"
                 />
@@ -1403,11 +1603,12 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
         <div className="flex justify-end">
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              if (!cooldownRef.current.acquire("deleteReport", 600)) return;
               onDeleteReport(
                 reports.find((r) => r.id === reportId)?.id || legacyDailyId
-              )
-            }
+              );
+            }}
             className="text-xs text-slate-400 hover:text-rose-600 font-semibold cursor-pointer px-3 py-1.5"
           >
             Delete Saved Report for {selectedDate}

@@ -71,6 +71,7 @@ import {
 import { createEsplanade6Template, createEGC3Template } from "./utils/siteTemplates";
 import { isItemMatchingFilters } from "./utils/filterUtils";
 import { getSitePlans, countPendingPlans } from "./lib/plansUtils";
+import { ActionCooldown } from "./utils/actionLock";
 import {
   SiteTrackerData,
   SitesMap,
@@ -170,6 +171,11 @@ export default function App() {
 
   const lastCloudPullAtRef = useRef<number>(0);
   const isPullInFlightRef = useRef<boolean>(false);
+  const actionCooldownRef = useRef<ActionCooldown>(new ActionCooldown());
+  const [pinnedItemIds, setPinnedItemIds] = useState<string[]>([]);
+  const pinNewItemId = useCallback((id: string) => {
+    setPinnedItemIds((prev) => [id, ...prev.filter((x) => x !== id)].slice(0, 30));
+  }, []);
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -200,6 +206,8 @@ export default function App() {
     dateFilter: "all",
     sortBy: "site",
   });
+  const filtersRef = useRef<FilterState>(filters);
+  filtersRef.current = filters;
 
   // Toast notification state
   const [toast, setToast] = useState<{
@@ -313,7 +321,7 @@ export default function App() {
 
   const pendingSyncTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Persist all sites data
+  // Persist all sites data (updates refs synchronously so rapid back-to-back actions never drop edits)
   const persistAllSites = useCallback(
     (
       newSitesMap: SitesMap,
@@ -322,9 +330,11 @@ export default function App() {
       syncSingleSite?: string
     ) => {
       lastLocalUpdateRef.current = Date.now();
+      sitesDataRef.current = newSitesMap;
+      sitesFingerprintRef.current = computeSitesFingerprint(newSitesMap);
       const siteToUse = targetSite || currentSiteRef.current;
       setSitesData(newSitesMap);
-      setSummary(computeSummary(newSitesMap, siteToUse, filters));
+      setSummary(computeSummary(newSitesMap, siteToUse, filtersRef.current));
 
       // Cache locally with debouncing so rapid edits do not thrash IndexedDB and LocalStorage
       saveToLocalCache(newSitesMap, debounceMs === 0);
@@ -365,7 +375,7 @@ export default function App() {
         executeSync();
       }
     },
-    [computeSummary, filters, showToast]
+    [computeSummary, showToast]
   );
 
   // Persist current active site data update
@@ -373,12 +383,12 @@ export default function App() {
     (newSiteData: SiteTrackerData) => {
       const activeSite = currentSiteRef.current;
       const newSitesMap: SitesMap = {
-        ...sitesData,
+        ...sitesDataRef.current,
         [activeSite]: newSiteData,
       };
       persistAllSites(newSitesMap, activeSite, 0, activeSite);
     },
-    [sitesData, persistAllSites]
+    [persistAllSites]
   );
 
   const applySitesIfChanged = useCallback(
@@ -594,9 +604,10 @@ export default function App() {
 
   // Manual cloud sync handler (pushes local edits AND pulls latest remote updates)
   const handleManualSync = async () => {
+    if (isSyncing || !actionCooldownRef.current.acquire("manualSync", 900)) return;
     setIsSyncing(true);
     try {
-      const ok = await syncToFirestore(sitesData);
+      const ok = await syncToFirestore(sitesDataRef.current);
       await pullAllLatestFromCloud(true);
       if (ok) {
         showToast("Live Sync Complete — Mobile & Desktop updated ☁️", "success");
@@ -681,13 +692,16 @@ export default function App() {
   const handleAddSite = (siteName: string, initialData?: SiteTrackerData) => {
     const trimmed = siteName.trim();
     if (!trimmed) return;
+    if (!actionCooldownRef.current.acquire(`addSite:${trimmed}`, 600)) return;
+    const latestSites = sitesDataRef.current;
+    if (latestSites[trimmed]) return;
     const template = initialData ? { ...initialData } : createEsplanade6Template();
     const newMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [trimmed]: template,
     };
     setCurrentSite(trimmed);
-    setFilters((prev) => ({ ...prev, site: trimmed, unit: "all", floor: "all" }));
+    setFilters((prev) => ({ ...prev, site: trimmed, sites: [trimmed], unit: "all", floor: "all" }));
     persistAllSites(newMap, trimmed);
   };
 
@@ -695,7 +709,9 @@ export default function App() {
   const handleRenameSite = (oldName: string, newName: string) => {
     const trimmed = newName.trim();
     if (!trimmed || oldName === trimmed) return;
-    const newMap: SitesMap = { ...sitesData };
+    if (!actionCooldownRef.current.acquire(`renameSite:${oldName}`, 500)) return;
+    const latestSites = sitesDataRef.current;
+    const newMap: SitesMap = { ...latestSites };
     if (newMap[oldName]) {
       newMap[trimmed] = newMap[oldName];
       delete newMap[oldName];
@@ -710,9 +726,11 @@ export default function App() {
 
   // Delete site
   const handleDeleteSite = (siteName: string) => {
-    const siteKeys = Object.keys(sitesData);
+    if (!actionCooldownRef.current.acquire(`delSite:${siteName}`, 600)) return;
+    const latestSites = sitesDataRef.current;
+    const siteKeys = Object.keys(latestSites);
     if (siteKeys.length <= 1) return;
-    const newMap: SitesMap = { ...sitesData };
+    const newMap: SitesMap = { ...latestSites };
     delete newMap[siteName];
 
     deleteSiteFromFirestore(siteName);
@@ -734,17 +752,18 @@ export default function App() {
     index: number
   ) => {
     if (fromSite === toSite) return;
-    const fromSiteObj = sitesData[fromSite];
+    const latestSites = sitesDataRef.current;
+    const fromSiteObj = latestSites[fromSite];
     if (!fromSiteObj?.[unit]?.[floor]?.[index]) return;
     const itemToMove = fromSiteObj[unit][floor][index];
     const newFromFloor = fromSiteObj[unit][floor].filter((_, i) => i !== index);
 
-    const toSiteObj = sitesData[toSite] || {};
+    const toSiteObj = latestSites[toSite] || {};
     const toUnitObj = toSiteObj[unit] || {};
-    const toFloorList = [...(toUnitObj[floor] || []), itemToMove];
+    const toFloorList = [itemToMove, ...(toUnitObj[floor] || [])];
 
     const newSitesMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [fromSite]: {
         ...fromSiteObj,
         [unit]: {
@@ -772,15 +791,16 @@ export default function App() {
     index: number
   ) => {
     if (fromUnit === toUnit) return;
-    const siteObj = sitesData[siteName];
+    const latestSites = sitesDataRef.current;
+    const siteObj = latestSites[siteName];
     if (!siteObj?.[fromUnit]?.[floor]?.[index]) return;
     const itemToMove = siteObj[fromUnit][floor][index];
     const newFromFloor = siteObj[fromUnit][floor].filter((_, i) => i !== index);
     const toUnitObj = siteObj[toUnit] || {};
-    const toFloorList = [...(toUnitObj[floor] || []), itemToMove];
+    const toFloorList = [itemToMove, ...(toUnitObj[floor] || [])];
 
     const newSitesMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [siteName]: {
         ...siteObj,
         [fromUnit]: {
@@ -805,14 +825,15 @@ export default function App() {
     index: number
   ) => {
     if (fromFloor === toFloor) return;
-    const siteObj = sitesData[siteName];
+    const latestSites = sitesDataRef.current;
+    const siteObj = latestSites[siteName];
     if (!siteObj?.[unit]?.[fromFloor]?.[index]) return;
     const itemToMove = siteObj[unit][fromFloor][index];
     const newFromFloor = siteObj[unit][fromFloor].filter((_, i) => i !== index);
-    const toFloorList = [...(siteObj[unit][toFloor] || []), itemToMove];
+    const toFloorList = [itemToMove, ...(siteObj[unit][toFloor] || [])];
 
     const newSitesMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [siteName]: {
         ...siteObj,
         [unit]: {
@@ -833,14 +854,14 @@ export default function App() {
         if (value === "all") {
           setCurrentSite("all");
           updated.sites = [];
-        } else if (sitesData[value]) {
+        } else if (sitesDataRef.current[value]) {
           setCurrentSite(value);
           updated.sites = [value];
         }
       } else if (field === "sites") {
         const arr = (value as string[]) || [];
         updated.sites = arr;
-        if (arr.length === 1 && sitesData[arr[0]]) {
+        if (arr.length === 1 && sitesDataRef.current[arr[0]]) {
           setCurrentSite(arr[0]);
           updated.site = arr[0];
         } else {
@@ -865,8 +886,12 @@ export default function App() {
     notes: string,
     photos?: string[]
   ) => {
+    const dedupKey = `addWork:${siteName}:${unit}:${floor}:${area.trim().toLowerCase()}:${work.trim().toLowerCase()}`;
+    if (!actionCooldownRef.current.acquire(dedupKey, 700)) return;
+
+    const newId = `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newItem: WorkItem = {
-      id: `item-${Date.now()}`,
+      id: newId,
       area,
       work,
       trade,
@@ -877,12 +902,13 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    const siteObj = sitesData[siteName] || {};
+    const latestSites = sitesDataRef.current;
+    const siteObj = latestSites[siteName] || {};
     const unitObj = siteObj[unit] || {};
-    const floorList = [...(unitObj[floor] || []), newItem];
+    const floorList = [newItem, ...(unitObj[floor] || [])];
 
     const newSitesMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [siteName]: {
         ...siteObj,
         [unit]: {
@@ -891,17 +917,22 @@ export default function App() {
         },
       },
     };
-    persistAllSites(newSitesMap, siteName);
+    pinNewItemId(newId);
+    persistAllSites(newSitesMap, siteName, 0, siteName);
+    showToast(`Added work item to ${siteName} · ${unit}`, "success");
   };
 
   // Quick add blank/template row
   const handleAddQuickItem = (siteName: string, unit: string, floor: string) => {
-    const targetUnit = filters.unit !== "all" ? filters.unit : unit;
-    const targetFloor = filters.floor !== "all" ? filters.floor : floor;
-    const targetTrade = filters.trade !== "all" ? filters.trade : "General";
+    if (!actionCooldownRef.current.acquire(`quickAdd:${siteName}:${unit}:${floor}`, 500)) return;
+    const curFilters = filtersRef.current;
+    const targetUnit = curFilters.unit !== "all" ? curFilters.unit : unit;
+    const targetFloor = curFilters.floor !== "all" ? curFilters.floor : floor;
+    const targetTrade = curFilters.trade !== "all" ? curFilters.trade : "General";
 
+    const newId = `quick-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newItem: WorkItem = {
-      id: `quick-${Date.now()}`,
+      id: newId,
       area: "",
       work: "",
       trade: targetTrade,
@@ -910,12 +941,13 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
 
-    const siteObj = sitesData[siteName] || {};
+    const latestSites = sitesDataRef.current;
+    const siteObj = latestSites[siteName] || {};
     const unitObj = siteObj[targetUnit] || {};
     const floorList = [newItem, ...(unitObj[targetFloor] || [])];
 
     const newSitesMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [siteName]: {
         ...siteObj,
         [targetUnit]: {
@@ -924,7 +956,9 @@ export default function App() {
         },
       },
     };
-    persistAllSites(newSitesMap, siteName);
+    pinNewItemId(newId);
+    persistAllSites(newSitesMap, siteName, 0, siteName);
+    showToast(`Added new row to ${siteName} · ${targetUnit}`, "success");
   };
 
   // Update item field
@@ -936,7 +970,8 @@ export default function App() {
     field: keyof WorkItem,
     value: string
   ) => {
-    const siteObj = sitesData[siteName];
+    const latestSites = sitesDataRef.current;
+    const siteObj = latestSites[siteName];
     if (!siteObj) return;
     const unitObj = siteObj[unit];
     if (!unitObj) return;
@@ -951,7 +986,7 @@ export default function App() {
     };
 
     const newSitesMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [siteName]: {
         ...siteObj,
         [unit]: {
@@ -970,8 +1005,10 @@ export default function App() {
     floor: string,
     index: number
   ) => {
+    if (!actionCooldownRef.current.acquire(`rmItem:${siteName}:${unit}:${floor}:${index}`, 500)) return;
     if (confirm("Are you sure you want to remove this work item?")) {
-      const siteObj = sitesData[siteName];
+      const latestSites = sitesDataRef.current;
+      const siteObj = latestSites[siteName];
       if (!siteObj?.[unit]?.[floor]?.[index]) return;
 
       const targetItem = siteObj[unit][floor][index];
@@ -981,7 +1018,7 @@ export default function App() {
 
       const updatedFloor = siteObj[unit][floor].filter((_, i) => i !== index);
       const newSitesMap: SitesMap = {
-        ...sitesData,
+        ...latestSites,
         [siteName]: {
           ...siteObj,
           [unit]: {
@@ -1001,13 +1038,16 @@ export default function App() {
     floor: string,
     index: number
   ) => {
-    const siteObj = sitesData[siteName];
+    if (!actionCooldownRef.current.acquire(`dupItem:${siteName}:${unit}:${floor}:${index}`, 500)) return;
+    const latestSites = sitesDataRef.current;
+    const siteObj = latestSites[siteName];
     if (!siteObj?.[unit]?.[floor]?.[index]) return;
 
     const existing = siteObj[unit][floor][index];
+    const dupId = `dup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const dup: WorkItem = {
       ...existing,
-      id: `dup-${Date.now()}`,
+      id: dupId,
       area: `${existing.area} (Copy)`,
       updatedAt: new Date().toISOString(),
     };
@@ -1016,7 +1056,7 @@ export default function App() {
     updatedFloor.splice(index + 1, 0, dup);
 
     const newSitesMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [siteName]: {
         ...siteObj,
         [unit]: {
@@ -1025,13 +1065,17 @@ export default function App() {
         },
       },
     };
-    persistAllSites(newSitesMap, siteName);
+    pinNewItemId(dupId);
+    persistAllSites(newSitesMap, siteName, 0, siteName);
+    showToast("Row duplicated", "success");
   };
 
   // Batch complete floor
   const handleBatchCompleteFloor = (siteName: string, unit: string, floor: string) => {
+    if (!actionCooldownRef.current.acquire(`batchFloor:${siteName}:${unit}:${floor}`, 600)) return;
     if (confirm(`Mark all items on ${siteName} - ${unit} - ${floor} as Completed?`)) {
-      const siteObj = sitesData[siteName];
+      const latestSites = sitesDataRef.current;
+      const siteObj = latestSites[siteName];
       if (!siteObj?.[unit]?.[floor]) return;
 
       const updatedFloor = siteObj[unit][floor].map((item) => ({
@@ -1041,7 +1085,7 @@ export default function App() {
       }));
 
       const newSitesMap: SitesMap = {
-        ...sitesData,
+        ...latestSites,
         [siteName]: {
           ...siteObj,
           [unit]: {
@@ -1070,7 +1114,7 @@ export default function App() {
     });
 
     const nowIso = new Date().toISOString();
-    const newSitesMap: SitesMap = { ...sitesData };
+    const newSitesMap: SitesMap = { ...sitesDataRef.current };
 
     Object.entries(grouped).forEach(([sName, sUnits]) => {
       const siteObj = newSitesMap[sName];
@@ -1133,7 +1177,7 @@ export default function App() {
     });
 
     const nowIso = new Date().toISOString();
-    const newSitesMap: SitesMap = { ...sitesData };
+    const newSitesMap: SitesMap = { ...sitesDataRef.current };
 
     Object.entries(grouped).forEach(([sName, sUnits]) => {
       const siteObj = newSitesMap[sName];
@@ -1194,7 +1238,7 @@ export default function App() {
       grouped[t.siteName][t.unitName][t.floorName].push({ realIndex: t.realIndex, id: t.id });
     });
 
-    const newSitesMap: SitesMap = { ...sitesData };
+    const newSitesMap: SitesMap = { ...sitesDataRef.current };
 
     Object.entries(grouped).forEach(([sName, sUnits]) => {
       const siteObj = newSitesMap[sName];
@@ -1258,7 +1302,8 @@ export default function App() {
     index: number,
     photos: string[]
   ) => {
-    const siteObj = sitesData[siteName];
+    const latestSites = sitesDataRef.current;
+    const siteObj = latestSites[siteName];
     if (!siteObj?.[unit]?.[floor]?.[index]) return;
 
     const updatedFloor = [...siteObj[unit][floor]];
@@ -1269,7 +1314,7 @@ export default function App() {
     };
 
     const newSitesMap: SitesMap = {
-      ...sitesData,
+      ...latestSites,
       [siteName]: {
         ...siteObj,
         [unit]: {
@@ -1278,7 +1323,7 @@ export default function App() {
         },
       },
     };
-    persistAllSites(newSitesMap, siteName);
+    persistAllSites(newSitesMap, siteName, 0, siteName);
 
     setActivePhotoItem((prev) =>
       prev ? { ...prev, item: { ...prev.item, photos } } : null
@@ -1289,7 +1334,8 @@ export default function App() {
   const handleAddUnit = (unitName: string, floors: string[]) => {
     const trimmed = unitName.trim();
     if (!trimmed) return;
-    const siteObj = activeData || {};
+    if (!actionCooldownRef.current.acquire(`addUnit:${trimmed}`, 500)) return;
+    const siteObj = sitesDataRef.current[currentSiteRef.current] || {};
     if (siteObj[trimmed]) return;
 
     const newUnit: Record<string, WorkItem[]> = {};
@@ -1308,11 +1354,13 @@ export default function App() {
   const handleRenameUnit = (oldName: string, newName: string) => {
     const trimmed = newName.trim();
     if (!trimmed || oldName === trimmed) return;
-    if (activeData[oldName]) {
-      const newData: SiteTrackerData = { ...activeData };
+    if (!actionCooldownRef.current.acquire(`renameUnit:${oldName}`, 500)) return;
+    const curSiteObj = sitesDataRef.current[currentSiteRef.current] || {};
+    if (curSiteObj[oldName]) {
+      const newData: SiteTrackerData = { ...curSiteObj };
       newData[trimmed] = newData[oldName];
       delete newData[oldName];
-      if (filters.unit === oldName) {
+      if (filtersRef.current.unit === oldName) {
         setFilters((prev) => ({ ...prev, unit: newName }));
       }
       persistActiveSiteData(newData);
@@ -1321,17 +1369,19 @@ export default function App() {
 
   // Delete building unit in active site
   const handleDeleteUnit = (unitName: string) => {
-    if (activeData[unitName]) {
-      Object.values(activeData[unitName]).forEach((items) => {
+    if (!actionCooldownRef.current.acquire(`delUnit:${unitName}`, 500)) return;
+    const curSiteObj = sitesDataRef.current[currentSiteRef.current] || {};
+    if (curSiteObj[unitName]) {
+      Object.values(curSiteObj[unitName]).forEach((items) => {
         if (Array.isArray(items)) {
           items.forEach((it) => {
             if (it?.id) trackDeletedItem(it.id);
           });
         }
       });
-      const newData: SiteTrackerData = { ...activeData };
+      const newData: SiteTrackerData = { ...curSiteObj };
       delete newData[unitName];
-      if (filters.unit === unitName) {
+      if (filtersRef.current.unit === unitName) {
         setFilters((prev) => ({ ...prev, unit: "all" }));
       }
       persistActiveSiteData(newData);
@@ -1574,6 +1624,7 @@ export default function App() {
               onBatchUpdateStatus={handleBatchUpdateStatus}
               onBatchUpdatePriority={handleBatchUpdatePriority}
               onBatchDelete={handleBatchDeleteItems}
+              pinnedItemIds={pinnedItemIds}
             />
           </>
         ) : mainViewTab === "snags" ? (

@@ -23,6 +23,7 @@ import {
 import { SitesMap, WorkItem, FilterState, WorkStatus, WorkPriority } from "../types";
 import { isItemMatchingDateFilter, formatDateDisplay } from "../utils/dateUtils";
 import { isItemMatchingFilters } from "../utils/filterUtils";
+import { ActionCooldown } from "../utils/actionLock";
 
 // Isolated debounced textarea that prevents global re-renders and memory allocations while typing
 export const DebouncedTextarea: React.FC<{
@@ -217,6 +218,7 @@ interface WorkTableProps {
   onBatchDelete?: (
     targets: Array<{ siteName: string; unitName: string; floorName: string; realIndex: number; id?: string }>
   ) => void;
+  pinnedItemIds?: string[];
 }
 
 interface FlatRow {
@@ -334,7 +336,9 @@ export const WorkTable: React.FC<WorkTableProps> = ({
   onBatchUpdateStatus,
   onBatchUpdatePriority,
   onBatchDelete,
+  pinnedItemIds = [],
 }) => {
+  const cooldownRef = useRef<ActionCooldown>(new ActionCooldown());
   // Track open comment modal/popover row key
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
 
@@ -444,6 +448,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
   };
 
   const handleBatchStatusUpdate = (status: WorkStatus) => {
+    if (!cooldownRef.current.acquire(`batchStatus:${status}`, 450)) return;
     const targets = Object.values(selectedItems) as SelectedItemTarget[];
     if (targets.length === 0) return;
 
@@ -460,6 +465,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
   };
 
   const handleBatchPriorityUpdate = (priority: WorkPriority) => {
+    if (!cooldownRef.current.acquire(`batchPriority:${priority}`, 450)) return;
     const targets = Object.values(selectedItems) as SelectedItemTarget[];
     if (targets.length === 0) return;
 
@@ -476,6 +482,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
   };
 
   const handleBatchDeleteConfirmed = () => {
+    if (!cooldownRef.current.acquire("batchDelete", 550)) return;
     const targets = Object.values(selectedItems) as SelectedItemTarget[];
     if (targets.length === 0) {
       setIsConfirmDeleteOpen(false);
@@ -582,8 +589,20 @@ export const WorkTable: React.FC<WorkTableProps> = ({
           Completed: 3,
         };
 
-        // Sort items by site, priority, trade, status, floor, or date
+        const pinnedIndexMap = new Map<string, number>();
+        pinnedItemIds.forEach((id, pIdx) => {
+          if (id) pinnedIndexMap.set(id, pIdx);
+        });
+
+        // Sort items cleanly (newly added/pinned items stay at top so pagination never hides them)
         flatRows.sort((a, b) => {
+          const pinA = a.item.id && pinnedIndexMap.has(a.item.id) ? pinnedIndexMap.get(a.item.id)! : -1;
+          const pinB = b.item.id && pinnedIndexMap.has(b.item.id) ? pinnedIndexMap.get(b.item.id)! : -1;
+          if (pinA !== -1 || pinB !== -1) {
+            if (pinA !== -1 && pinB !== -1) return pinA - pinB;
+            return pinA !== -1 ? -1 : 1;
+          }
+
           const sortBy = filters.sortBy || "site";
           if (sortBy === "site") {
             const sC = a.siteName.localeCompare(b.siteName);
@@ -726,7 +745,11 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                 </button>
 
                 <button
-                  onClick={() => onAddQuickItem(siteName, defaultUnit, defaultFloor)}
+                  type="button"
+                  onClick={() => {
+                    if (!cooldownRef.current.acquire(`quickAdd:${siteName}`, 500)) return;
+                    onAddQuickItem(siteName, defaultUnit, defaultFloor);
+                  }}
                   className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs min-h-[36px]"
                 >
                   <Plus className="w-4 h-4" />
@@ -852,7 +875,11 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                             No items match the current filter selection for {siteName}.
                           </p>
                           <button
-                            onClick={() => onAddQuickItem(siteName, defaultUnit, defaultFloor)}
+                            type="button"
+                            onClick={() => {
+                              if (!cooldownRef.current.acquire(`quickAdd:${siteName}`, 500)) return;
+                              onAddQuickItem(siteName, defaultUnit, defaultFloor);
+                            }}
                             className="mt-2 text-xs font-semibold px-3 py-1.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors flex items-center gap-1 cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -1219,9 +1246,11 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                               {/* Duplicate trigger */}
                               {onDuplicateItem && (
                                 <button
-                                  onClick={() =>
-                                    onDuplicateItem(currentSite, unitName, floorName, realIndex)
-                                  }
+                                  type="button"
+                                  onClick={() => {
+                                    if (!cooldownRef.current.acquire(`dup:${item.id || rowKey}`, 500)) return;
+                                    onDuplicateItem(currentSite, unitName, floorName, realIndex);
+                                  }}
                                   className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded border border-transparent hover:border-indigo-200 transition-colors cursor-pointer"
                                   title="Duplicate row"
                                 >
@@ -1231,9 +1260,11 @@ export const WorkTable: React.FC<WorkTableProps> = ({
 
                               {/* Delete trigger */}
                               <button
-                                onClick={() =>
-                                  onRemoveItem(currentSite, unitName, floorName, realIndex)
-                                }
+                                type="button"
+                                onClick={() => {
+                                  if (!cooldownRef.current.acquire(`del:${item.id || rowKey}`, 500)) return;
+                                  onRemoveItem(currentSite, unitName, floorName, realIndex);
+                                }}
                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
                                 title="Remove row"
                               >
@@ -1278,7 +1309,10 @@ export const WorkTable: React.FC<WorkTableProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => onAddQuickItem(siteName, defaultUnit, defaultFloor)}
+                    onClick={() => {
+                      if (!cooldownRef.current.acquire(`quickAdd:${siteName}`, 500)) return;
+                      onAddQuickItem(siteName, defaultUnit, defaultFloor);
+                    }}
                     className="px-3 py-1.5 rounded-lg bg-indigo-600 active:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1 shadow-xs cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -1600,9 +1634,11 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                         <div className="flex items-center gap-1">
                           {onDuplicateItem && (
                             <button
-                              onClick={() =>
-                                onDuplicateItem(currentSite, unitName, floorName, realIndex)
-                              }
+                              type="button"
+                              onClick={() => {
+                                if (!cooldownRef.current.acquire(`dup:${item.id || rowKey}`, 500)) return;
+                                onDuplicateItem(currentSite, unitName, floorName, realIndex);
+                              }}
                               className="p-2 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
                               title="Duplicate row"
                             >
@@ -1611,9 +1647,11 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                           )}
 
                           <button
-                            onClick={() =>
-                              onRemoveItem(currentSite, unitName, floorName, realIndex)
-                            }
+                            type="button"
+                            onClick={() => {
+                              if (!cooldownRef.current.acquire(`del:${item.id || rowKey}`, 500)) return;
+                              onRemoveItem(currentSite, unitName, floorName, realIndex);
+                            }}
                             className="p-2 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors cursor-pointer"
                             title="Remove row"
                           >

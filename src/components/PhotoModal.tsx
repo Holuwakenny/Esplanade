@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { WorkItem } from "../types";
+import { ActionCooldown } from "../utils/actionLock";
 
 interface PhotoModalProps {
   isOpen: boolean;
@@ -38,14 +39,14 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photosRef = useRef<string[]>([]);
+  const cooldownRef = useRef(new ActionCooldown());
 
   // Sync photos when workItem changes
   useEffect(() => {
-    if (workItem?.item) {
-      setPhotos(workItem.item.photos || []);
-    } else {
-      setPhotos([]);
-    }
+    const next = workItem?.item?.photos ? [...workItem.item.photos] : [];
+    photosRef.current = next;
+    setPhotos(next);
   }, [workItem]);
 
   // Start / Stop camera stream when tab or modal changes
@@ -148,13 +149,15 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
 
   const handleCapturePhoto = () => {
     if (!videoRef.current) return;
+    if (!cooldownRef.current.acquire("captureWorkPhoto", 600)) return;
 
     // Trigger visual flash feedback
     setFlashAnimation(true);
     setTimeout(() => setFlashAnimation(false), 200);
 
     const photoDataUrl = compressImage(videoRef.current);
-    const updatedPhotos = [...photos, photoDataUrl];
+    const updatedPhotos = [...photosRef.current, photoDataUrl];
+    photosRef.current = updatedPhotos;
     setPhotos(updatedPhotos);
 
     if (workItem) {
@@ -188,7 +191,8 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
     });
 
     Promise.all(newPhotoPromises).then((uploadedPhotos) => {
-      const updatedPhotos = [...photos, ...uploadedPhotos];
+      const updatedPhotos = [...photosRef.current, ...uploadedPhotos];
+      photosRef.current = updatedPhotos;
       setPhotos(updatedPhotos);
       if (workItem) {
         onUpdatePhotos(workItem.siteName, workItem.unit, workItem.floor, workItem.index, updatedPhotos);
@@ -198,12 +202,15 @@ export const PhotoModal: React.FC<PhotoModalProps> = ({
   };
 
   const handleDeletePhoto = (photoIdx: number) => {
-    const updated = photos.filter((_, i) => i !== photoIdx);
+    if (!cooldownRef.current.acquire(`deleteWorkPhoto:${photoIdx}`, 400)) return;
+    const removedUrl = photosRef.current[photoIdx];
+    const updated = photosRef.current.filter((_, i) => i !== photoIdx);
+    photosRef.current = updated;
     setPhotos(updated);
     if (workItem) {
       onUpdatePhotos(workItem.siteName, workItem.unit, workItem.floor, workItem.index, updated);
     }
-    if (selectedImageForLightbox === photos[photoIdx]) {
+    if (selectedImageForLightbox === removedUrl) {
       setSelectedImageForLightbox(null);
     }
   };

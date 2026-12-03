@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { X, Building, Plus, Trash2, Edit3, Check, FolderPlus, CheckCircle2, Layers } from "lucide-react";
 import { SitesMap, WorkItem, SiteTrackerData } from "../types";
 import { createEsplanade6Template, createEGC3Template, createCustomSiteTemplate } from "../utils/siteTemplates";
+import { ActionCooldown } from "../utils/actionLock";
 
 interface ManageSitesModalProps {
   isOpen: boolean;
@@ -30,6 +31,9 @@ export const ManageSitesModal: React.FC<ManageSitesModalProps> = ({
   const [customFloors, setCustomFloors] = useState<number>(3);
   const [editingSite, setEditingSite] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [confirmDeleteSite, setConfirmDeleteSite] = useState<string | null>(null);
+  const [formNotice, setFormNotice] = useState<string | null>(null);
+  const cooldownRef = useRef(new ActionCooldown());
 
   if (!isOpen) return null;
 
@@ -37,12 +41,14 @@ export const ManageSitesModal: React.FC<ManageSitesModalProps> = ({
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormNotice(null);
     const trimmed = newSiteName.trim();
     if (!trimmed) return;
     if (sites[trimmed]) {
-      alert(`A site named "${trimmed}" already exists.`);
+      setFormNotice(`A site named "${trimmed}" already exists.`);
       return;
     }
+    if (!cooldownRef.current.acquire(`createSite:${trimmed}`, 650)) return;
 
     let initialData: SiteTrackerData;
     if (templateType === "esplanade6") {
@@ -65,15 +71,18 @@ export const ManageSitesModal: React.FC<ManageSitesModalProps> = ({
   };
 
   const startRename = (site: string) => {
+    setFormNotice(null);
     setEditingSite(site);
     setEditingName(site);
   };
 
   const saveRename = (oldName: string) => {
+    if (!cooldownRef.current.acquire(`renameSite:${oldName}`, 500)) return;
+    setFormNotice(null);
     const trimmed = editingName.trim();
     if (trimmed && trimmed !== oldName) {
       if (sites[trimmed]) {
-        alert(`A site named "${trimmed}" already exists.`);
+        setFormNotice(`A site named "${trimmed}" already exists.`);
         return;
       }
       onRenameSite(oldName, trimmed);
@@ -83,22 +92,16 @@ export const ManageSitesModal: React.FC<ManageSitesModalProps> = ({
 
   const handleDelete = (site: string) => {
     if (siteNames.length <= 1) {
-      alert("You must have at least one active site.");
+      setFormNotice("You must have at least one active site.");
       return;
     }
-
-    // Calculate total works in site
-    let totalWorks = 0;
-    const siteData = sites[site] || {};
-    Object.values(siteData).forEach((unit) => {
-      (Object.values(unit) as WorkItem[][]).forEach((items) => {
-        totalWorks += items.length;
-      });
-    });
-
-    if (confirm(`Are you sure you want to delete "${site}" and its ${totalWorks} outstanding works?`)) {
-      onDeleteSite(site);
+    if (confirmDeleteSite !== site) {
+      setConfirmDeleteSite(site);
+      return;
     }
+    if (!cooldownRef.current.acquire(`deleteSite:${site}`, 650)) return;
+    setConfirmDeleteSite(null);
+    onDeleteSite(site);
   };
 
   return (
@@ -125,6 +128,19 @@ export const ManageSitesModal: React.FC<ManageSitesModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain flex-1 min-h-0 touch-pan-y space-y-6 text-xs sm:text-sm">
+          {formNotice && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-between">
+              <span>{formNotice}</span>
+              <button
+                type="button"
+                onClick={() => setFormNotice(null)}
+                className="text-rose-500 hover:text-rose-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Create New Site Form */}
           <form onSubmit={handleCreateSubmit} className="bg-indigo-50/50 border border-indigo-100 rounded-xl p-4 space-y-3">
             <h4 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
@@ -330,7 +346,9 @@ export const ManageSitesModal: React.FC<ManageSitesModalProps> = ({
                     <div className="flex items-center gap-2">
                       {!isSelected && (
                         <button
+                          type="button"
                           onClick={() => {
+                            if (!cooldownRef.current.acquire(`switchSite:${site}`, 400)) return;
                             onSelectSite(site);
                             onClose();
                           }}
@@ -340,13 +358,33 @@ export const ManageSitesModal: React.FC<ManageSitesModalProps> = ({
                         </button>
                       )}
 
-                      <button
-                        onClick={() => handleDelete(site)}
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                        title="Delete site"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {confirmDeleteSite === site ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(site)}
+                            className="px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                          >
+                            Confirm Delete ({totalWorks} items)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSite(null)}
+                            className="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-medium cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(site)}
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                          title="Delete site"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

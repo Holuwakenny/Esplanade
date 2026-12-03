@@ -60,13 +60,18 @@ export const AddWorkModal: React.FC<AddWorkModalProps> = ({
   const [notes, setNotes] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
   const [isProcessingPhoto, setIsProcessingPhoto] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const prevOpenRef = useRef(false);
+  const isSubmittingRef = useRef(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (isOpen && !prevOpenRef.current) {
-      const initialSite = currentSite && sites[currentSite] ? currentSite : siteList[0] || "Esplanade 6";
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      const keys = Object.keys(sites);
+      const initialSite = currentSite && sites[currentSite] ? currentSite : keys[0] || "Esplanade 6";
       setSelectedSite(initialSite);
       const units = Object.keys(sites[initialSite] || {}).filter((u) => !u.startsWith("_"));
       const initialUnit = units[0] || "Unit 1";
@@ -76,9 +81,12 @@ export const AddWorkModal: React.FC<AddWorkModalProps> = ({
         ? Object.keys(sites[initialSite][initialUnit])
         : ["Ground Floor", "First Floor", "Second Floor", "General"];
       setFloor(floors[0] || "Ground Floor");
+    } else if (!isOpen) {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
     prevOpenRef.current = isOpen;
-  }, [isOpen, currentSite, sites, siteList]);
+  }, [isOpen, currentSite, sites]);
 
   if (!isOpen) return null;
 
@@ -122,12 +130,17 @@ export const AddWorkModal: React.FC<AddWorkModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current || isProcessingPhoto) return;
+
     const finalSite = selectedSite === "ADD_NEW_SITE" ? customSite.trim() : selectedSite;
     const finalUnit = unit === "ADD_NEW_UNIT" ? customUnit.trim() : unit;
     const finalFloor = floor === "ADD_NEW_FLOOR" ? customFloor.trim() : floor;
-    const finalTrade = trade === "Other" ? customTrade || "General" : trade;
+    const finalTrade = trade === "Other" ? customTrade.trim() || "General" : trade;
 
     if (!finalSite || !finalUnit || !finalFloor || !area.trim() || !work.trim()) return;
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
 
     onAdd(
       finalSite,
@@ -413,10 +426,11 @@ export const AddWorkModal: React.FC<AddWorkModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 min-h-[40px]"
+              disabled={isSubmitting || isProcessingPhoto}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white rounded-lg font-semibold shadow-xs transition-colors cursor-pointer flex items-center gap-1.5 min-h-[40px]"
             >
               <Plus className="w-4 h-4" />
-              <span>Add Work Item</span>
+              <span>{isSubmitting ? "Adding..." : "Add Work Item"}</span>
             </button>
           </div>
         </form>

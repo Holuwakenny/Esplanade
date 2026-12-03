@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import {
   AlertTriangle,
   Calendar,
@@ -23,6 +23,7 @@ import {
 import { SitesMap, SitePlans, PlanItem, WorkPriority } from "../types";
 import { getSitePlans, updateSitePlans, countPendingPlans } from "../lib/plansUtils";
 import { SitePlansReportSection } from "./SitePlansReportSection";
+import { ActionCooldown } from "../utils/actionLock";
 
 interface SitePlansViewProps {
   sitesData: SitesMap;
@@ -66,6 +67,8 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
   const [newMonthlyText, setNewMonthlyText] = useState("");
   const [newMonthlyTarget, setNewMonthlyTarget] = useState("");
 
+  const cooldownRef = useRef(new ActionCooldown());
+
   const effectiveSite =
     currentSite && currentSite !== "all" && sitesData[currentSite]
       ? currentSite
@@ -89,12 +92,14 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
     priority: WorkPriority = "Medium",
     assignedTo: string = "",
     targetDate: string = ""
-  ) => {
-    if (!title.trim()) return;
+  ): boolean => {
+    const trimmed = title.trim();
+    if (!trimmed) return false;
+    if (!cooldownRef.current.acquire(`add:${category}:${trimmed}`, 500)) return false;
 
     const newItem: PlanItem = {
-      id: `plan-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-      title: title.trim(),
+      id: `plan-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: trimmed,
       status: "Pending",
       priority,
       assignedTo: assignedTo.trim(),
@@ -109,10 +114,12 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
     };
 
     handleUpdatePlans(newPlans);
+    return true;
   };
 
   // Delete Item Handler
   const handleDeleteItem = (category: keyof SitePlans, id: string) => {
+    if (!cooldownRef.current.acquire(`delete:${category}:${id}`, 450)) return;
     const newPlans: SitePlans = {
       ...plans,
       [category]: (plans[category] || []).filter((item) => item.id !== id),
@@ -122,6 +129,7 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
 
   // Toggle Status
   const handleToggleStatus = (category: keyof SitePlans, id: string) => {
+    if (!cooldownRef.current.acquire(`toggle:${category}:${id}`, 350)) return;
     const updatedList = (plans[category] || []).map((item) => {
       if (item.id === id) {
         const nextStatus: PlanItem["status"] =
@@ -152,6 +160,7 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
   // Save Edit Item
   const handleSaveEdit = (category: keyof SitePlans) => {
     if (!editingItemId || !editTitle.trim()) return;
+    if (!cooldownRef.current.acquire(`saveEdit:${category}:${editingItemId}`, 450)) return;
 
     const updatedList = (plans[category] || []).map((item) => {
       if (item.id === editingItemId) {
@@ -175,6 +184,7 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
 
   // Print function
   const handlePrintPlans = () => {
+    if (!cooldownRef.current.acquire("printPlans", 1000)) return;
     window.print();
   };
 
@@ -407,13 +417,17 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
                   onChange={(e) => setNewIssuesText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      handleAddItem(
-                        "issuesAndChallenges",
-                        newIssuesText,
-                        newIssuesPriority,
-                        newIssuesTrade
-                      );
-                      setNewIssuesText("");
+                      e.preventDefault();
+                      if (
+                        handleAddItem(
+                          "issuesAndChallenges",
+                          newIssuesText,
+                          newIssuesPriority,
+                          newIssuesTrade
+                        )
+                      ) {
+                        setNewIssuesText("");
+                      }
                     }
                   }}
                   placeholder="Describe issue or challenge..."
@@ -442,14 +456,18 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => {
-                      handleAddItem(
-                        "issuesAndChallenges",
-                        newIssuesText,
-                        newIssuesPriority,
-                        newIssuesTrade
-                      );
-                      setNewIssuesText("");
+                      if (
+                        handleAddItem(
+                          "issuesAndChallenges",
+                          newIssuesText,
+                          newIssuesPriority,
+                          newIssuesTrade
+                        )
+                      ) {
+                        setNewIssuesText("");
+                      }
                     }}
                     className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-xs cursor-pointer transition-colors"
                   >
@@ -464,7 +482,7 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
             <div className="p-4 space-y-3 flex-1 overflow-y-auto max-h-[500px]">
               {(!plans.issuesAndChallenges || plans.issuesAndChallenges.length === 0) ? (
                 <div className="text-center py-8 text-slate-400 text-xs font-medium">
-                  No issues or challenges logged for {currentSite}.
+                  No issues or challenges logged for {effectiveSite}.
                 </div>
               ) : (
                 plans.issuesAndChallenges.map((item) => (
@@ -625,8 +643,10 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
                   onChange={(e) => setNewDailyText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      handleAddItem("nextDayPlan", newDailyText, "Medium", newDailyTrade);
-                      setNewDailyText("");
+                      e.preventDefault();
+                      if (handleAddItem("nextDayPlan", newDailyText, "Medium", newDailyTrade)) {
+                        setNewDailyText("");
+                      }
                     }
                   }}
                   placeholder="e.g. Complete Unit 3 tiling prep, inspect second floor plumbing..."
@@ -641,9 +661,11 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
                     className="px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 w-44"
                   />
                   <button
+                    type="button"
                     onClick={() => {
-                      handleAddItem("nextDayPlan", newDailyText, "Medium", newDailyTrade);
-                      setNewDailyText("");
+                      if (handleAddItem("nextDayPlan", newDailyText, "Medium", newDailyTrade)) {
+                        setNewDailyText("");
+                      }
                     }}
                     className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-xs cursor-pointer transition-colors"
                   >
@@ -658,7 +680,7 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
             <div className="p-4 space-y-3 flex-1 overflow-y-auto max-h-[500px]">
               {(!plans.nextDayPlan || plans.nextDayPlan.length === 0) ? (
                 <div className="text-center py-8 text-slate-400 text-xs font-medium">
-                  No next day plans set for {currentSite}.
+                  No next day plans set for {effectiveSite}.
                 </div>
               ) : (
                 plans.nextDayPlan.map((item) => (
@@ -801,8 +823,10 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
                   onChange={(e) => setNewWeeklyText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      handleAddItem("weeklyPlan", newWeeklyText, "Medium", "", newWeeklyTarget);
-                      setNewWeeklyText("");
+                      e.preventDefault();
+                      if (handleAddItem("weeklyPlan", newWeeklyText, "Medium", "", newWeeklyTarget)) {
+                        setNewWeeklyText("");
+                      }
                     }
                   }}
                   placeholder="e.g. Complete First Floor electrical 2nd fix across all units..."
@@ -817,9 +841,11 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
                     className="px-2.5 py-1.5 bg-white border border-emerald-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 w-48"
                   />
                   <button
+                    type="button"
                     onClick={() => {
-                      handleAddItem("weeklyPlan", newWeeklyText, "Medium", "", newWeeklyTarget);
-                      setNewWeeklyText("");
+                      if (handleAddItem("weeklyPlan", newWeeklyText, "Medium", "", newWeeklyTarget)) {
+                        setNewWeeklyText("");
+                      }
                     }}
                     className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-xs cursor-pointer transition-colors"
                   >
@@ -834,7 +860,7 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
             <div className="p-4 space-y-3 flex-1 overflow-y-auto max-h-[500px]">
               {(!plans.weeklyPlan || plans.weeklyPlan.length === 0) ? (
                 <div className="text-center py-8 text-slate-400 text-xs font-medium">
-                  No weekly plan items set for {currentSite}.
+                  No weekly plan items set for {effectiveSite}.
                 </div>
               ) : (
                 plans.weeklyPlan.map((item) => (
@@ -977,8 +1003,10 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
                   onChange={(e) => setNewMonthlyText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
-                      handleAddItem("monthlyPlan", newMonthlyText, "Medium", "", newMonthlyTarget);
-                      setNewMonthlyText("");
+                      e.preventDefault();
+                      if (handleAddItem("monthlyPlan", newMonthlyText, "Medium", "", newMonthlyTarget)) {
+                        setNewMonthlyText("");
+                      }
                     }
                   }}
                   placeholder="e.g. Complete snagging and hand over Units 1-4..."
@@ -993,9 +1021,11 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
                     className="px-2.5 py-1.5 bg-white border border-purple-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 w-48"
                   />
                   <button
+                    type="button"
                     onClick={() => {
-                      handleAddItem("monthlyPlan", newMonthlyText, "Medium", "", newMonthlyTarget);
-                      setNewMonthlyText("");
+                      if (handleAddItem("monthlyPlan", newMonthlyText, "Medium", "", newMonthlyTarget)) {
+                        setNewMonthlyText("");
+                      }
                     }}
                     className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl flex items-center gap-1 shadow-xs cursor-pointer transition-colors"
                   >
@@ -1010,7 +1040,7 @@ export const SitePlansView: React.FC<SitePlansViewProps> = ({
             <div className="p-4 space-y-3 flex-1 overflow-y-auto max-h-[500px]">
               {(!plans.monthlyPlan || plans.monthlyPlan.length === 0) ? (
                 <div className="text-center py-8 text-slate-400 text-xs font-medium">
-                  No monthly goals set for {currentSite}.
+                  No monthly goals set for {effectiveSite}.
                 </div>
               ) : (
                 plans.monthlyPlan.map((item) => (

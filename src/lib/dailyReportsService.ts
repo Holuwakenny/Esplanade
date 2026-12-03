@@ -12,48 +12,134 @@ import { DailyReportRecord } from "../types";
 const DAILY_REPORTS_COLLECTION = "daily_reports";
 const REPORTS_CACHE_KEY = "gmh_daily_reports_cache_v1";
 const REPORTS_QUEUE_KEY = "gmh_daily_reports_queue_v1";
+const DELETED_REPORTS_KEY = "gmh_daily_reports_deleted_v1";
 
 const reportChannel =
   typeof window !== "undefined" && "BroadcastChannel" in window
     ? new BroadcastChannel("gmh_daily_reports_sync_channel")
     : null;
 
+// Authoritative in-memory state prevents data loss when localStorage hits base64 photo quota limits
+let inMemoryReports: DailyReportRecord[] | null = null;
+let inMemoryPendingMap = new Map<string, DailyReportRecord>();
+let inMemoryDeletedSet = new Set<string>();
+
+function loadDeletedIds(): Set<string> {
+  if (inMemoryDeletedSet.size > 0) return inMemoryDeletedSet;
+  if (typeof localStorage === "undefined") return inMemoryDeletedSet;
+  try {
+    const raw = localStorage.getItem(DELETED_REPORTS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw) as string[];
+      if (Array.isArray(arr)) {
+        arr.forEach((id) => inMemoryDeletedSet.add(id));
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return inMemoryDeletedSet;
+}
+
+function recordDeletedId(reportId: string): void {
+  loadDeletedIds().add(reportId);
+  if (typeof localStorage === "undefined") return;
+  try {
+    const trimmed = Array.from(inMemoryDeletedSet).slice(-100);
+    localStorage.setItem(DELETED_REPORTS_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore
+  }
+}
+
+function clearDeletedId(reportId: string): void {
+  if (loadDeletedIds().delete(reportId) && typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(DELETED_REPORTS_KEY, JSON.stringify(Array.from(inMemoryDeletedSet)));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function trimReportsForStorage(reports: DailyReportRecord[]): DailyReportRecord[] {
+  return reports.slice(0, 25).map((r, idx) => ({
+    ...r,
+    photos: idx < 5 ? (r.photos || []).slice(0, 2) : [],
+    entries: (r.entries || []).map((e) => ({
+      ...e,
+      photos: idx < 5 ? (e.photos || []).slice(0, 1) : [],
+    })),
+  }));
+}
+
 export function getCachedDailyReports(): DailyReportRecord[] {
+  if (inMemoryReports !== null) return inMemoryReports;
   if (typeof localStorage === "undefined") return [];
   try {
     const raw = localStorage.getItem(REPORTS_CACHE_KEY);
-    return raw ? (JSON.parse(raw) as DailyReportRecord[]) : [];
+    const parsed = raw ? (JSON.parse(raw) as DailyReportRecord[]) : [];
+    inMemoryReports = Array.isArray(parsed) ? parsed : [];
+    return inMemoryReports;
   } catch {
     return [];
   }
 }
 
 export function saveCachedDailyReports(reports: DailyReportRecord[]): void {
+  const sorted = sortDailyReports(reports);
+  inMemoryReports = sorted;
   if (typeof localStorage === "undefined") return;
   try {
-    localStorage.setItem(REPORTS_CACHE_KEY, JSON.stringify(reports));
-  } catch (e) {
-    console.warn("[DailyReportsCache] Storage limit notice:", e);
+    localStorage.setItem(REPORTS_CACHE_KEY, JSON.stringify(sorted));
+  } catch {
+    // If full base64 photos exceed 5MB localStorage quota, store lightweight metadata fallback so text/tasks persist
+    try {
+      localStorage.setItem(REPORTS_CACHE_KEY, JSON.stringify(trimReportsForStorage(sorted)));
+    } catch (e) {
+      console.warn("[DailyReportsCache] Storage limit notice:", e);
+    }
   }
 }
 
 function getPendingQueue(): DailyReportRecord[] {
-  if (typeof localStorage === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(REPORTS_QUEUE_KEY);
-    return raw ? (JSON.parse(raw) as DailyReportRecord[]) : [];
-  } catch {
-    return [];
+  const merged = new Map<string, DailyReportRecord>();
+  if (typeof localStorage !== "undefined") {
+    try {
+      const raw = localStorage.getItem(REPORTS_QUEUE_KEY);
+      const parsed = raw ? (JSON.parse(raw) as DailyReportRecord[]) : [];
+      if (Array.isArray(parsed)) {
+        parsed.forEach((item) => {
+          if (item && item.id) merged.set(item.id, item);
+        });
+      }
+    } catch {
+      // ignore
+    }
   }
+  inMemoryPendingMap.forEach((val, key) => {
+    const existing = merged.get(key);
+    if (!existing || new Date(val.updatedAt || 0).getTime() >= new Date(existing.updatedAt || 0).getTime()) {
+      merged.set(key, val);
+    }
+  });
+  return Array.from(merged.values());
 }
 
 function savePendingQueue(list: DailyReportRecord[]): void {
+  inMemoryPendingMap = new Map(list.filter((r) => r && r.id).map((r) => [r.id, r]));
   if (typeof localStorage === "undefined") return;
   try {
     if (list.length === 0) localStorage.removeItem(REPORTS_QUEUE_KEY);
     else localStorage.setItem(REPORTS_QUEUE_KEY, JSON.stringify(list));
   } catch {
-    // ignore
+    try {
+      if (list.length > 0) {
+        localStorage.setItem(REPORTS_QUEUE_KEY, JSON.stringify(trimReportsForStorage(list)));
+      }
+    } catch {
+      // inMemoryPendingMap still holds full reports reliably
+    }
   }
 }
 
@@ -67,10 +153,14 @@ export function sortDailyReports(list: DailyReportRecord[]): DailyReportRecord[]
 
 export function computeDailyReportsFingerprint(list: DailyReportRecord[]): string {
   return list
-    .map(
-      (r) =>
-        `${r.id}:${r.updatedAt || ""}:${r.entries?.length || 0}:${r.photos?.length || 0}`
-    )
+    .map((r) => {
+      const entrySig = (r.entries || [])
+        .map((e) => `${e.id}:${e.status}:${e.photos?.length || 0}:${e.description?.length || 0}`)
+        .join(",");
+      return `${r.id}:${r.updatedAt || ""}:${r.weather || ""}:${r.totalWorkers ?? 0}:${
+        r.preparedBy || ""
+      }:${r.challenges?.length || 0}:${r.nextDayPlan?.length || 0}:${r.photos?.length || 0}:[${entrySig}]`;
+    })
     .join("|");
 }
 
@@ -79,14 +169,30 @@ export function mergeDailyReports(
   local: DailyReportRecord[]
 ): DailyReportRecord[] {
   const pendingIds = new Set(getPendingQueue().map((q) => q.id));
+  const deletedIds = loadDeletedIds();
   const map = new Map<string, DailyReportRecord>();
 
   remote.forEach((r) => {
-    if (r && r.id) map.set(r.id, r);
+    if (r && r.id && !deletedIds.has(r.id)) {
+      map.set(r.id, r);
+    }
+  });
+
+  // Also overlay pending queue records directly so in-flight writes are never dropped
+  getPendingQueue().forEach((q) => {
+    if (!q || !q.id || deletedIds.has(q.id)) return;
+    const existing = map.get(q.id);
+    if (!existing) {
+      map.set(q.id, q);
+    } else {
+      const rTs = new Date(existing.updatedAt || 0).getTime();
+      const lTs = new Date(q.updatedAt || 0).getTime();
+      if (lTs >= rTs) map.set(q.id, q);
+    }
   });
 
   local.forEach((r) => {
-    if (!r || !r.id) return;
+    if (!r || !r.id || deletedIds.has(r.id)) return;
     const existing = map.get(r.id);
     if (!existing) {
       if (pendingIds.has(r.id)) map.set(r.id, r);
@@ -103,14 +209,12 @@ export function mergeDailyReports(
 const MAX_FIRESTORE_REPORT_BYTES = 880_000;
 
 function sanitizeReportForFirestore(report: DailyReportRecord): DailyReportRecord {
-  // Remove undefined keys for Firestore compatibility
   const clean: DailyReportRecord = JSON.parse(JSON.stringify(report));
-  let serialized = JSON.stringify(clean);
+  const serialized = JSON.stringify(clean);
   if (serialized.length <= MAX_FIRESTORE_REPORT_BYTES) {
     return clean;
   }
 
-  // If oversized due to many base64 images, trim extra general photos first while keeping at least 1 photo per task
   const cloned: DailyReportRecord = JSON.parse(serialized);
   while (JSON.stringify(cloned).length > MAX_FIRESTORE_REPORT_BYTES && cloned.photos.length > 0) {
     cloned.photos.pop();
@@ -119,7 +223,6 @@ function sanitizeReportForFirestore(report: DailyReportRecord): DailyReportRecor
     }
   }
 
-  // Still over limit? Trim secondary photos on tasks cleanly while keeping primary photo per task
   if (JSON.stringify(cloned).length > MAX_FIRESTORE_REPORT_BYTES) {
     for (let round = 0; round < 3; round++) {
       for (const entry of cloned.entries) {
@@ -156,7 +259,14 @@ export async function saveDailyReportToCloud(
   report: DailyReportRecord,
   allReports: DailyReportRecord[]
 ): Promise<boolean> {
+  clearDeletedId(report.id);
   saveCachedDailyReports(allReports);
+
+  // Immediately enqueue in pending map while Firestore write is in flight so snapshots never revert it
+  const pendingBefore = getPendingQueue().filter((x) => x.id !== report.id);
+  pendingBefore.push(report);
+  savePendingQueue(pendingBefore);
+
   if (reportChannel) {
     try {
       reportChannel.postMessage({ type: "DAILY_REPORTS_UPDATE", reports: allReports });
@@ -166,9 +276,6 @@ export async function saveDailyReportToCloud(
   }
 
   if (typeof navigator !== "undefined" && !navigator.onLine) {
-    const q = getPendingQueue().filter((x) => x.id !== report.id);
-    q.push(report);
-    savePendingQueue(q);
     return false;
   }
 
@@ -176,11 +283,13 @@ export async function saveDailyReportToCloud(
     await setDoc(doc(db, DAILY_REPORTS_COLLECTION, report.id), sanitizeReportForFirestore(report), {
       merge: true,
     });
+    // Only remove from pending queue if no newer edit overwrote it while setDoc was in flight
+    const latestQueued = inMemoryPendingMap.get(report.id);
+    if (!latestQueued || latestQueued.updatedAt === report.updatedAt) {
+      savePendingQueue(getPendingQueue().filter((x) => x.id !== report.id));
+    }
     return true;
   } catch (err: any) {
-    const q = getPendingQueue().filter((x) => x.id !== report.id);
-    q.push(report);
-    savePendingQueue(q);
     const msg = String(err?.message || err || "");
     if (msg.toLowerCase().includes("permission") || err?.code === "permission-denied") {
       handleFirestoreError(err, OperationType.WRITE, `${DAILY_REPORTS_COLLECTION}/${report.id}`);
@@ -194,6 +303,8 @@ export async function deleteDailyReportFromCloud(
   reportId: string,
   remainingReports: DailyReportRecord[]
 ): Promise<boolean> {
+  recordDeletedId(reportId);
+  savePendingQueue(getPendingQueue().filter((x) => x.id !== reportId));
   saveCachedDailyReports(remainingReports);
   if (reportChannel) {
     try {
@@ -244,6 +355,7 @@ export function subscribeToDailyReports(
   if (reportChannel) {
     const handler = (event: MessageEvent) => {
       if (event.data?.type === "DAILY_REPORTS_UPDATE" && Array.isArray(event.data.reports)) {
+        inMemoryReports = event.data.reports;
         onUpdate(event.data.reports);
       }
     };

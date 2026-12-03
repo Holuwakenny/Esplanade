@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { X, Building2, Plus, Trash2, Edit3, Check, Filter, Layers, Clock } from "lucide-react";
 import { SiteTrackerData, WorkItem } from "../types";
+import { ActionCooldown } from "../utils/actionLock";
 
 interface ManageUnitsModalProps {
   isOpen: boolean;
@@ -30,6 +31,9 @@ export const ManageUnitsModal: React.FC<ManageUnitsModalProps> = ({
   const [customFloorInput, setCustomFloorInput] = useState("");
   const [editingUnit, setEditingUnit] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [confirmDeleteUnit, setConfirmDeleteUnit] = useState<string | null>(null);
+  const [unitNotice, setUnitNotice] = useState<string | null>(null);
+  const cooldownRef = useRef(new ActionCooldown());
 
   if (!isOpen) return null;
 
@@ -38,12 +42,14 @@ export const ManageUnitsModal: React.FC<ManageUnitsModalProps> = ({
   // Handle Add Unit submit
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setUnitNotice(null);
     const trimmed = newUnitName.trim();
     if (!trimmed) return;
     if (unitNames.includes(trimmed)) {
-      alert(`Unit "${trimmed}" already exists.`);
+      setUnitNotice(`Unit "${trimmed}" already exists.`);
       return;
     }
+    if (!cooldownRef.current.acquire(`addUnit:${trimmed}`, 650)) return;
     const finalFloors = selectedFloors.length > 0 ? selectedFloors : ["Ground Floor"];
     onAddUnit(trimmed, finalFloors);
     setNewUnitName("");
@@ -51,10 +57,10 @@ export const ManageUnitsModal: React.FC<ManageUnitsModalProps> = ({
 
   const handleAddCustomFloor = () => {
     const trimmed = customFloorInput.trim();
-    if (trimmed && !selectedFloors.includes(trimmed)) {
-      setSelectedFloors([...selectedFloors, trimmed]);
-      setCustomFloorInput("");
-    }
+    if (!trimmed || selectedFloors.includes(trimmed)) return;
+    if (!cooldownRef.current.acquire(`addCustomFloor:${trimmed}`, 350)) return;
+    setSelectedFloors([...selectedFloors, trimmed]);
+    setCustomFloorInput("");
   };
 
   const handleToggleFloor = (floor: string) => {
@@ -67,15 +73,18 @@ export const ManageUnitsModal: React.FC<ManageUnitsModalProps> = ({
   };
 
   const startRename = (unit: string) => {
+    setUnitNotice(null);
     setEditingUnit(unit);
     setEditingName(unit);
   };
 
   const saveRename = (oldName: string) => {
+    if (!cooldownRef.current.acquire(`renameUnit:${oldName}`, 500)) return;
+    setUnitNotice(null);
     const trimmed = editingName.trim();
     if (trimmed && trimmed !== oldName) {
       if (unitNames.includes(trimmed)) {
-        alert(`Unit "${trimmed}" already exists.`);
+        setUnitNotice(`Unit "${trimmed}" already exists.`);
         return;
       }
       onRenameUnit(oldName, trimmed);
@@ -84,17 +93,17 @@ export const ManageUnitsModal: React.FC<ManageUnitsModalProps> = ({
   };
 
   const handleDelete = (unit: string) => {
-    // Check how many items exist in this unit
     let itemCount = 0;
     (Object.values(data[unit] || {}) as WorkItem[][]).forEach((items) => {
       itemCount += items.length;
     });
 
-    if (itemCount > 0) {
-      if (!confirm(`Unit "${unit}" contains ${itemCount} outstanding work items. Are you sure you want to delete this unit and all its items?`)) {
-        return;
-      }
+    if (itemCount > 0 && confirmDeleteUnit !== unit) {
+      setConfirmDeleteUnit(unit);
+      return;
     }
+    if (!cooldownRef.current.acquire(`deleteUnit:${unit}`, 600)) return;
+    setConfirmDeleteUnit(null);
     onDeleteUnit(unit);
   };
 
@@ -122,6 +131,19 @@ export const ManageUnitsModal: React.FC<ManageUnitsModalProps> = ({
 
         {/* Content Body */}
         <div className="p-4 sm:p-5 overflow-y-auto overscroll-contain flex-1 min-h-0 touch-pan-y space-y-6 text-xs sm:text-sm">
+          {unitNotice && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-between">
+              <span>{unitNotice}</span>
+              <button
+                type="button"
+                onClick={() => setUnitNotice(null)}
+                className="text-rose-500 hover:text-rose-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Section 1: Add New Unit Form */}
           <div className="bg-indigo-50/50 border border-indigo-100 rounded-xl p-4 space-y-3">
             <h4 className="font-bold text-slate-900 flex items-center gap-2 text-sm">
@@ -272,7 +294,9 @@ export const ManageUnitsModal: React.FC<ManageUnitsModalProps> = ({
 
                       <div className="flex items-center gap-1.5">
                         <button
+                          type="button"
                           onClick={() => {
+                            if (!cooldownRef.current.acquire(`viewUnit:${unit}`, 400)) return;
                             onSelectUnitFilter(unit);
                             onClose();
                           }}
@@ -283,13 +307,33 @@ export const ManageUnitsModal: React.FC<ManageUnitsModalProps> = ({
                           <span>View</span>
                         </button>
 
-                        <button
-                          onClick={() => handleDelete(unit)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                          title="Delete unit"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {confirmDeleteUnit === unit ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(unit)}
+                              className="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold cursor-pointer"
+                            >
+                              Confirm ({totalWorks})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteUnit(null)}
+                              className="px-1.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-[11px] font-medium cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(unit)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                            title="Delete unit"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
 
