@@ -813,7 +813,10 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
             {onOpenExecutiveSummary && (
               <button
                 type="button"
-                onClick={onOpenExecutiveSummary}
+                onClick={() => {
+                  if (!cooldownRef.current.acquire("execSummary", 500)) return;
+                  onOpenExecutiveSummary();
+                }}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px] whitespace-nowrap"
                 title="Generate 5-Point Word / PowerPoint Summary"
               >
@@ -824,7 +827,10 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => {
+                if (!cooldownRef.current.acquire("printDaily", 900)) return;
+                window.print();
+              }}
               className="hidden sm:flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer min-h-[42px]"
               title="Print report"
             >
@@ -1141,6 +1147,7 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
                   key={value}
                   type="button"
                   onClick={() => {
+                    if (!cooldownRef.current.acquire(`weather:${value}`, 200)) return;
                     draftRef.current.weather = value;
                     setWeather(value);
                     void handleSave(buildCurrentRecord({ weather: value }));
@@ -1166,6 +1173,7 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (!cooldownRef.current.acquire("workersDec", 180)) return;
                   const next = Math.max(0, draftRef.current.totalWorkers - 1);
                   draftRef.current.totalWorkers = next;
                   setTotalWorkers(next);
@@ -1196,6 +1204,7 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  if (!cooldownRef.current.acquire("workersInc", 180)) return;
                   const next = draftRef.current.totalWorkers + 1;
                   draftRef.current.totalWorkers = next;
                   setTotalWorkers(next);

@@ -249,6 +249,35 @@ function createLightweightStorageCopy(sitesData: SitesMap): SitesMap {
   return result;
 }
 
+export function prepareSitePayloadForFirestore(siteData: any): string {
+  try {
+    const raw = JSON.stringify(siteData);
+    if (raw.length <= 850_000) {
+      return raw;
+    }
+    const trimmed = createLightweightStorageCopy({ _site: siteData })._site;
+    const pass1 = JSON.stringify(trimmed);
+    if (pass1.length <= 850_000) {
+      return pass1;
+    }
+    // Further trim to 1 photo per item if still large
+    for (const [uKey, uVal] of Object.entries(trimmed || {})) {
+      if (uKey === "_plans" || !uVal || typeof uVal !== "object") continue;
+      for (const items of Object.values(uVal as Record<string, any>)) {
+        if (!Array.isArray(items)) continue;
+        for (const it of items) {
+          if (it && Array.isArray(it.photos) && it.photos.length > 1) {
+            it.photos = it.photos.slice(0, 1);
+          }
+        }
+      }
+    }
+    return JSON.stringify(trimmed);
+  } catch {
+    return JSON.stringify(siteData || {});
+  }
+}
+
 export function prepareFirestorePayload(sitesData: SitesMap): string {
   try {
     const raw = JSON.stringify(sitesData);
@@ -558,7 +587,7 @@ export async function flushOfflineQueue(): Promise<boolean> {
             updatedAt: nowIso,
             deviceId,
             deletedIds: tombstones,
-            data: JSON.stringify(siteData),
+            data: prepareSitePayloadForFirestore(siteData),
           },
           { merge: true }
         );
@@ -640,7 +669,7 @@ export async function syncToFirestore(
               updatedAt: nowIso,
               deviceId,
               deletedIds: tombstones,
-              data: JSON.stringify(siteData),
+              data: prepareSitePayloadForFirestore(siteData),
             },
             { merge: true }
           );

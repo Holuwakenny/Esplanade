@@ -5,6 +5,7 @@ import { getSitePlans } from "../lib/plansUtils";
 import { SitePlansReportSection } from "./SitePlansReportSection";
 import { isItemMatchingDateFilter } from "../utils/dateUtils";
 import { isItemMatchingFilters } from "../utils/filterUtils";
+import { ActionCooldown } from "../utils/actionLock";
 import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 
@@ -40,8 +41,10 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   const [includePlans, setIncludePlans] = useState<boolean>(true);
   const [sortBy, setSortBy] = useState<"site" | "priority" | "floor" | "trade">("site");
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const printContainerRef = useRef<HTMLDivElement>(null);
   const printCaptureWrapperRef = useRef<HTMLDivElement>(null);
+  const cooldownRef = useRef(new ActionCooldown());
 
   if (!isOpen) return null;
 
@@ -131,7 +134,9 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
   });
 
   const handleDownloadPdf = async () => {
-    if (!printContainerRef.current) return;
+    if (!printContainerRef.current || isGenerating) return;
+    if (!cooldownRef.current.acquire("downloadWorksPdf", 1000)) return;
+    setExportError(null);
     setIsGenerating(true);
 
     try {
@@ -225,7 +230,7 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
       pdf.save(fileName);
     } catch (err) {
       console.error("PDF generation failed:", err);
-      alert("An error occurred while generating the PDF. Please try browser print instead.");
+      setExportError("Could not generate the PDF file. Please try Browser Print instead.");
     } finally {
       setIsGenerating(false);
     }
@@ -255,6 +260,19 @@ export const PdfExportModal: React.FC<PdfExportModalProps> = ({
 
         {/* Modal Form Content */}
         <div className="p-4 sm:p-6 space-y-5 text-sm overflow-y-auto overscroll-contain flex-1 min-h-0 touch-pan-y">
+          {exportError && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center justify-between">
+              <span>{exportError}</span>
+              <button
+                type="button"
+                onClick={() => setExportError(null)}
+                className="text-rose-500 hover:text-rose-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Summary Preview Banner */}
           <div className="bg-indigo-50/80 border border-indigo-200/80 rounded-xl p-4 flex items-center justify-between">
             <div className="space-y-0.5">

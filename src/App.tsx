@@ -219,6 +219,14 @@ export default function App() {
     setToast({ message, type });
   }, []);
 
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    tone?: "danger" | "primary";
+    onConfirm: () => void;
+  } | null>(null);
+
   // Calculate summary dynamically reflecting current active site, map, and filters
   const computeSummary = useCallback(
     (allSitesMap: SitesMap, currentSiteName: string, currentFilters: FilterState): TrackerSummary => {
@@ -641,12 +649,19 @@ export default function App() {
 
   const handleDeleteSnag = useCallback(
     (snagId: string) => {
-      if (!confirm("Delete this snag record?")) return;
-      const next = snagsRef.current.filter((s) => s.id !== snagId);
-      snagsRef.current = next;
-      setSnags(next);
-      deleteSnagFromCloud(snagId, next);
-      showToast("Snag record removed", "info");
+      setConfirmDialog({
+        title: "Delete Snag Record",
+        message: "Are you sure you want to delete this snag record and its attached photos?",
+        confirmLabel: "Delete Snag",
+        tone: "danger",
+        onConfirm: () => {
+          const next = snagsRef.current.filter((s) => s.id !== snagId);
+          snagsRef.current = next;
+          setSnags(next);
+          deleteSnagFromCloud(snagId, next);
+          showToast("Snag record removed", "info");
+        },
+      });
     },
     [showToast]
   );
@@ -664,12 +679,19 @@ export default function App() {
 
   const handleDeleteDailyReport = useCallback(
     (reportId: string) => {
-      if (!confirm("Delete this saved daily report?")) return;
-      const next = dailyReportsRef.current.filter((r) => r.id !== reportId);
-      dailyReportsRef.current = next;
-      setDailyReports(next);
-      deleteDailyReportFromCloud(reportId, next);
-      showToast("Saved daily report deleted", "info");
+      setConfirmDialog({
+        title: "Delete Saved Report",
+        message: "Delete this saved site report across synced devices?",
+        confirmLabel: "Delete Report",
+        tone: "danger",
+        onConfirm: () => {
+          const next = dailyReportsRef.current.filter((r) => r.id !== reportId);
+          dailyReportsRef.current = next;
+          setDailyReports(next);
+          deleteDailyReportFromCloud(reportId, next);
+          showToast("Saved report deleted", "info");
+        },
+      });
     },
     [showToast]
   );
@@ -1006,29 +1028,35 @@ export default function App() {
     index: number
   ) => {
     if (!actionCooldownRef.current.acquire(`rmItem:${siteName}:${unit}:${floor}:${index}`, 500)) return;
-    if (confirm("Are you sure you want to remove this work item?")) {
-      const latestSites = sitesDataRef.current;
-      const siteObj = latestSites[siteName];
-      if (!siteObj?.[unit]?.[floor]?.[index]) return;
+    setConfirmDialog({
+      title: "Remove Work Item",
+      message: `Remove this work item from ${siteName} (${unit} · ${floor})?`,
+      confirmLabel: "Remove Item",
+      tone: "danger",
+      onConfirm: () => {
+        const latestSites = sitesDataRef.current;
+        const siteObj = latestSites[siteName];
+        if (!siteObj?.[unit]?.[floor]?.[index]) return;
 
-      const targetItem = siteObj[unit][floor][index];
-      if (targetItem?.id) {
-        trackDeletedItem(targetItem.id);
-      }
+        const targetItem = siteObj[unit][floor][index];
+        if (targetItem?.id) {
+          trackDeletedItem(targetItem.id);
+        }
 
-      const updatedFloor = siteObj[unit][floor].filter((_, i) => i !== index);
-      const newSitesMap: SitesMap = {
-        ...latestSites,
-        [siteName]: {
-          ...siteObj,
-          [unit]: {
-            ...siteObj[unit],
-            [floor]: updatedFloor,
+        const updatedFloor = siteObj[unit][floor].filter((_, i) => i !== index);
+        const newSitesMap: SitesMap = {
+          ...latestSites,
+          [siteName]: {
+            ...siteObj,
+            [unit]: {
+              ...siteObj[unit],
+              [floor]: updatedFloor,
+            },
           },
-        },
-      };
-      persistAllSites(newSitesMap, siteName, 0, siteName);
-    }
+        };
+        persistAllSites(newSitesMap, siteName, 0, siteName);
+      },
+    });
   };
 
   // Duplicate item
@@ -1073,29 +1101,35 @@ export default function App() {
   // Batch complete floor
   const handleBatchCompleteFloor = (siteName: string, unit: string, floor: string) => {
     if (!actionCooldownRef.current.acquire(`batchFloor:${siteName}:${unit}:${floor}`, 600)) return;
-    if (confirm(`Mark all items on ${siteName} - ${unit} - ${floor} as Completed?`)) {
-      const latestSites = sitesDataRef.current;
-      const siteObj = latestSites[siteName];
-      if (!siteObj?.[unit]?.[floor]) return;
+    setConfirmDialog({
+      title: "Mark Floor Completed",
+      message: `Mark all items on ${siteName} · ${unit} · ${floor} as Completed?`,
+      confirmLabel: "Mark Completed",
+      tone: "primary",
+      onConfirm: () => {
+        const latestSites = sitesDataRef.current;
+        const siteObj = latestSites[siteName];
+        if (!siteObj?.[unit]?.[floor]) return;
 
-      const updatedFloor = siteObj[unit][floor].map((item) => ({
-        ...item,
-        status: "Completed" as WorkStatus,
-        updatedAt: new Date().toISOString(),
-      }));
+        const updatedFloor = siteObj[unit][floor].map((item) => ({
+          ...item,
+          status: "Completed" as WorkStatus,
+          updatedAt: new Date().toISOString(),
+        }));
 
-      const newSitesMap: SitesMap = {
-        ...latestSites,
-        [siteName]: {
-          ...siteObj,
-          [unit]: {
-            ...siteObj[unit],
-            [floor]: updatedFloor,
+        const newSitesMap: SitesMap = {
+          ...latestSites,
+          [siteName]: {
+            ...siteObj,
+            [unit]: {
+              ...siteObj[unit],
+              [floor]: updatedFloor,
+            },
           },
-        },
-      };
-      persistAllSites(newSitesMap, siteName);
-    }
+        };
+        persistAllSites(newSitesMap, siteName);
+      },
+    });
   };
 
   // Batch update status for multiple selected items
@@ -1389,22 +1423,32 @@ export default function App() {
   };
 
   // Reset to initial seed state
-  const handleReset = async () => {
-    if (confirm(`Reset "${currentSite}" works tracker to default state?`)) {
-      try {
-        const res = await fetch("/api/seed", { method: "POST" });
-        if (res.ok) {
-          const json = await res.json();
-          persistActiveSiteData(json.data);
+  const handleReset = () => {
+    if (!actionCooldownRef.current.acquire("resetSite", 800)) return;
+    setConfirmDialog({
+      title: "Reset Works Tracker",
+      message: `Reset "${currentSite}" works tracker to its default state?`,
+      confirmLabel: "Reset Tracker",
+      tone: "danger",
+      onConfirm: async () => {
+        try {
+          const res = await fetch("/api/seed", { method: "POST" });
+          if (res.ok) {
+            const json = await res.json();
+            persistActiveSiteData(json.data);
+            showToast(`Reset "${currentSite}" tracker`, "info");
+          }
+        } catch (e) {
+          console.error("Failed to reset dataset:", e);
+          showToast("Failed to reset tracker", "error");
         }
-      } catch (e) {
-        console.error("Failed to reset dataset:", e);
-      }
-    }
+      },
+    });
   };
 
   // Client-side CSV export for active site
   const handleExportCsv = () => {
+    if (!actionCooldownRef.current.acquire("exportCsv", 800)) return;
     const csvLines = ["Site,Unit,Floor,Area,Outstanding Work,Trade,Status,Priority,Notes"];
     Object.entries(activeData).forEach(([unit, floors]) => {
       Object.entries(floors).forEach(([floor, items]) => {
@@ -1430,10 +1474,12 @@ export default function App() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   // Print view
   const handlePrint = () => {
+    if (!actionCooldownRef.current.acquire("printMain", 900)) return;
     window.print();
   };
 
@@ -1974,6 +2020,48 @@ export default function App() {
         onClose={() => setIsMobileInstallModalOpen(false)}
         onShowToast={showToast}
       />
+
+      {/* iFrame-safe Confirmation Modal */}
+      {confirmDialog && (
+        <div
+          className="fixed inset-0 z-60 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setConfirmDialog(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1.5">
+              <h3 className="text-base font-bold text-slate-900">{confirmDialog.title}</h3>
+              <p className="text-xs sm:text-sm text-slate-600">{confirmDialog.message}</p>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer min-h-[38px]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  action();
+                }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer min-h-[38px] ${
+                  confirmDialog.tone === "primary"
+                    ? "bg-indigo-600 hover:bg-indigo-700"
+                    : "bg-rose-600 hover:bg-rose-700"
+                }`}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Cloud Sync Completion Toast Notification */}
       {toast && (
