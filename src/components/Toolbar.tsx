@@ -166,11 +166,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         </div>
 
         {/* Focused Action Buttons */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+        <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onAddWork}
-            className="flex items-center justify-center sm:justify-start gap-1.5 px-3 sm:px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
+            className="flex items-center justify-center sm:justify-start gap-1.5 px-2.5 sm:px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
           >
             <Plus className="w-4 h-4 shrink-0" />
             <span>Add Work</span>
@@ -180,7 +180,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={onOpenPdfExport}
-              className="flex items-center justify-center sm:justify-start gap-1.5 px-3 sm:px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
+              className="flex items-center justify-center sm:justify-start gap-1.5 px-2.5 sm:px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
             >
               <FileDown className="w-4 h-4 text-[#D4AF37] shrink-0" />
               <span>Save PDF</span>
@@ -191,7 +191,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               onClick={onOpenQuickDaily}
-              className="flex items-center justify-center sm:justify-start gap-1.5 px-3 sm:px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
+              className="hidden sm:flex items-center justify-start gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-sm font-semibold transition-colors cursor-pointer min-h-[42px] whitespace-nowrap"
             >
               <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
               <span>Reports</span>

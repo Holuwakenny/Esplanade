@@ -493,7 +493,21 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
   const handleAddEntry = () => {
     const trimmedDesc = newDesc.trim();
     if (!trimmedDesc) return;
-    if (!cooldownRef.current.acquire("addEntry", 500)) return;
+    if (!cooldownRef.current.acquire("addEntry", 1200)) return;
+
+    const normalizedLoc = (newLocation.trim() || "General Area").toLowerCase();
+    const normalizedDesc = trimmedDesc.toLowerCase();
+    const recentlyAddedSame = draftRef.current.entries.some(
+      (e) =>
+        (e.location || "").trim().toLowerCase() === normalizedLoc &&
+        (e.description || "").trim().toLowerCase() === normalizedDesc
+    );
+    if (recentlyAddedSame) {
+      setNewLocation("");
+      setNewDesc("");
+      setNewEntryPhotos([]);
+      return;
+    }
 
     setIsAddingTask(true);
     const attachedPhotos = newEntryPhotos.length > 0 ? [...newEntryPhotos] : [];
@@ -1297,7 +1311,7 @@ export const SimpleDailyReportView: React.FC<SimpleDailyReportViewProps> = ({
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !e.repeat) {
                   e.preventDefault();
                   handleAddEntry();
                 }

@@ -19,13 +19,14 @@ import {
   MinusSquare,
   Copy,
   Check,
+  Pencil,
 } from "lucide-react";
 import { SitesMap, WorkItem, FilterState, WorkStatus, WorkPriority } from "../types";
 import { isItemMatchingDateFilter, formatDateDisplay } from "../utils/dateUtils";
 import { isItemMatchingFilters } from "../utils/filterUtils";
 import { ActionCooldown } from "../utils/actionLock";
 
-// Isolated debounced textarea that prevents global re-renders and memory allocations while typing
+// Isolated debounced textarea that prevents global re-renders and never overwrites while focused
 export const DebouncedTextarea: React.FC<{
   value?: string;
   onCommit: (val: string) => void;
@@ -37,12 +38,19 @@ export const DebouncedTextarea: React.FC<{
   const [val, setVal] = useState<string>(initialValue || "");
   const commitTimerRef = useRef<NodeJS.Timeout | null>(null);
   const valRef = useRef<string>(val);
+  const isFocusedRef = useRef<boolean>(false);
   valRef.current = val;
 
   useEffect(() => {
-    setVal(initialValue || "");
-    valRef.current = initialValue || "";
+    if (!isFocusedRef.current) {
+      setVal(initialValue || "");
+      valRef.current = initialValue || "";
+    }
   }, [initialValue]);
+
+  const handleFocus = () => {
+    isFocusedRef.current = true;
+  };
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const nextVal = e.target.value;
@@ -51,10 +59,11 @@ export const DebouncedTextarea: React.FC<{
     if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
     commitTimerRef.current = setTimeout(() => {
       onCommit(nextVal);
-    }, 350);
+    }, 800);
   };
 
   const handleBlur = () => {
+    isFocusedRef.current = false;
     if (commitTimerRef.current) {
       clearTimeout(commitTimerRef.current);
       commitTimerRef.current = null;
@@ -75,6 +84,7 @@ export const DebouncedTextarea: React.FC<{
       rows={rows}
       value={val}
       autoFocus={autoFocus}
+      onFocus={handleFocus}
       onChange={handleChange}
       onBlur={handleBlur}
       className={className}
@@ -83,7 +93,7 @@ export const DebouncedTextarea: React.FC<{
   );
 });
 
-// Isolated debounced input for mobile cards that prevents keystroke memory thrashing
+// Isolated debounced input that prevents keystroke thrashing and never overwrites while focused
 export const DebouncedInput: React.FC<{
   value?: string;
   onCommit: (val: string) => void;
@@ -95,12 +105,19 @@ export const DebouncedInput: React.FC<{
   const [val, setVal] = useState<string>(initialValue || "");
   const commitTimerRef = useRef<NodeJS.Timeout | null>(null);
   const valRef = useRef<string>(val);
+  const isFocusedRef = useRef<boolean>(false);
   valRef.current = val;
 
   useEffect(() => {
-    setVal(initialValue || "");
-    valRef.current = initialValue || "";
+    if (!isFocusedRef.current) {
+      setVal(initialValue || "");
+      valRef.current = initialValue || "";
+    }
   }, [initialValue]);
+
+  const handleFocus = () => {
+    isFocusedRef.current = true;
+  };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nextVal = e.target.value;
@@ -109,10 +126,11 @@ export const DebouncedInput: React.FC<{
     if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
     commitTimerRef.current = setTimeout(() => {
       onCommit(nextVal);
-    }, 350);
+    }, 800);
   };
 
   const handleBlur = () => {
+    isFocusedRef.current = false;
     if (commitTimerRef.current) {
       clearTimeout(commitTimerRef.current);
       commitTimerRef.current = null;
@@ -133,6 +151,7 @@ export const DebouncedInput: React.FC<{
       type={type}
       value={val}
       autoFocus={autoFocus}
+      onFocus={handleFocus}
       onChange={handleChange}
       onBlur={handleBlur}
       className={className}
@@ -200,6 +219,13 @@ interface WorkTableProps {
   onAddQuickItem: (siteName: string, unit: string, floor: string) => void;
   onBatchCompleteFloor?: (siteName: string, unit: string, floor: string) => void;
   onOpenPhotos: (
+    siteName: string,
+    unit: string,
+    floor: string,
+    index: number,
+    item: WorkItem
+  ) => void;
+  onEditItem?: (
     siteName: string,
     unit: string,
     floor: string,
@@ -333,6 +359,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
   onAddQuickItem,
   onBatchCompleteFloor,
   onOpenPhotos,
+  onEditItem,
   onBatchUpdateStatus,
   onBatchUpdatePriority,
   onBatchDelete,
@@ -750,7 +777,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                     if (!cooldownRef.current.acquire(`quickAdd:${siteName}`, 500)) return;
                     onAddQuickItem(siteName, defaultUnit, defaultFloor);
                   }}
-                  className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs min-h-[36px]"
+                  className="hidden md:flex px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs transition-colors cursor-pointer items-center gap-1.5 shadow-2xs min-h-[36px]"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Add Row</span>
@@ -1281,13 +1308,13 @@ export const WorkTable: React.FC<WorkTableProps> = ({
             </div>
             )}
 
-            {/* MOBILE CARD VIEW (sm and below) */}
+            {/* MOBILE READ-FIRST CARD VIEW (< md) */}
             {!isDesktopViewport && (
-            <div className="p-3 space-y-3 bg-slate-50/60">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+            <div className="p-3 space-y-3 bg-slate-50/70">
+              <div className="flex items-center justify-between gap-2 pb-1">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold text-slate-700">
-                    {flatRows.length} Items Listed
+                    {flatRows.length} {flatRows.length === 1 ? "Item" : "Items"}
                   </span>
                   {siteSelectedCount > 0 && (
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-600 text-white shadow-2xs">
@@ -1296,58 +1323,42 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleSelectAllForSite(siteName, flatRows)}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-bold text-xs flex items-center gap-1 shadow-2xs cursor-pointer active:bg-slate-100"
-                    title={isSiteAllSelected ? "Deselect all rows in this site" : "Select all rows in this site"}
-                  >
-                    <CheckSquare className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>{isSiteAllSelected ? "Deselect" : "Select All"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!cooldownRef.current.acquire(`quickAdd:${siteName}`, 500)) return;
-                      onAddQuickItem(siteName, defaultUnit, defaultFloor);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-600 active:bg-indigo-700 text-white font-bold text-xs flex items-center gap-1 shadow-xs cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>+ Add</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => toggleSelectAllForSite(siteName, flatRows)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 font-semibold text-xs flex items-center gap-1.5 cursor-pointer active:bg-slate-100 min-h-[36px]"
+                  title={isSiteAllSelected ? "Deselect all rows in this site" : "Select all rows in this site"}
+                >
+                  <CheckSquare className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>{isSiteAllSelected ? "Deselect All" : "Select All"}</span>
+                </button>
               </div>
 
               {flatRows.length === 0 ? (
                 <div className="p-6 text-center text-slate-500 bg-white rounded-xl border border-slate-200">
                   <p className="font-semibold text-slate-700">No work items found</p>
-                  <p className="text-xs text-slate-400 mt-1">Try resetting filters or adding a row.</p>
+                  <p className="text-xs text-slate-400 mt-1">Adjust your filters or tap Add Work above.</p>
                 </div>
               ) : (
                 visibleRows.map((flat, idx) => {
                   const { siteName: currentSite, unitName, floorName, realIndex, item } = flat;
                   const rowKey = `m-${currentSite}-${unitName}-${floorName}-${realIndex}`;
-                  const isEditingNote = editingNoteKey === rowKey;
-                  const floorOptions = Array.from(new Set([...DEFAULT_FLOORS, floorName]));
-
                   const itemKey = getItemKey(currentSite, unitName, floorName, realIndex);
                   const isRowSelected = Boolean(selectedItems[itemKey]);
+                  const photoCount = item.photos?.length || 0;
 
                   return (
                     <div
                       key={item.id || rowKey}
-                      className={`bg-white rounded-xl border ${
+                      className={`bg-white rounded-2xl border ${
                         isRowSelected
-                          ? "border-indigo-400 ring-2 ring-indigo-400/40 bg-indigo-50/20"
+                          ? "border-indigo-400 ring-2 ring-indigo-400/30 bg-indigo-50/15"
                           : "border-slate-200"
-                      } shadow-2xs p-3.5 space-y-3 transition-all`}
+                      } p-3.5 space-y-2.5 transition-all`}
                     >
-                      {/* Top Bar: Checkbox, Item #, Priority Badge, Status Dropdown */}
-                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                        <div className="flex items-center gap-2">
+                      {/* Top Strip: Selection, Index, Priority Pill & 1-Tap Status Switch */}
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                        <div className="flex items-center gap-2 min-w-0">
                           <input
                             type="checkbox"
                             checked={isRowSelected}
@@ -1362,28 +1373,15 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                                 item.work
                               )
                             }
-                            className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 cursor-pointer"
-                            title="Select item for batch actions"
+                            className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 border-slate-300 cursor-pointer shrink-0"
+                            title="Select item"
                           />
-                          <span className="w-6 h-6 rounded-full bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center border border-slate-200">
+                          <span className="font-mono text-[11px] font-bold text-slate-400 tabular-nums">
                             #{idx + 1}
                           </span>
-                          <PriorityBadge
-                            priority={item.priority || "Medium"}
-                            onChange={(newP) =>
-                              onUpdateItem(
-                                currentSite,
-                                unitName,
-                                floorName,
-                                realIndex,
-                                "priority",
-                                newP
-                              )
-                            }
-                          />
+                          <PriorityBadge priority={item.priority || "Medium"} />
                         </div>
 
-                        {/* Status selector */}
                         <select
                           value={item.status}
                           onChange={(e) =>
@@ -1396,7 +1394,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                               e.target.value as WorkStatus
                             )
                           }
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer min-h-[34px] shrink-0 ${
                             item.status === "Completed"
                               ? "bg-emerald-50 text-emerald-800 border-emerald-300"
                               : item.status === "In Progress"
@@ -1410,208 +1408,83 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                         </select>
                       </div>
 
-                      {/* Card Inputs: Area & Work */}
-                      <div className="space-y-2.5">
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="text-[10px] uppercase font-bold text-slate-400">Area / Location</label>
-                            {item.area ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onUpdateItem(
-                                    currentSite,
-                                    unitName,
-                                    floorName,
-                                    realIndex,
-                                    "area",
-                                    ""
-                                  )
-                                }
-                                className="text-[10px] font-semibold text-slate-400 hover:text-rose-600 transition-colors"
-                              >
-                                Clear
-                              </button>
-                            ) : null}
-                          </div>
-                          <DebouncedInput
-                            type="text"
-                            value={item.area}
-                            onCommit={(val) =>
-                              onUpdateItem(
-                                currentSite,
-                                unitName,
-                                floorName,
-                                realIndex,
-                                "area",
-                                val
-                              )
-                            }
-                            className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-900 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all placeholder:font-normal placeholder:text-slate-400"
-                            placeholder="Type area (e.g. Master Bedroom, Kitchen...)"
-                          />
-                        </div>
-
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="text-[10px] uppercase font-bold text-slate-400">Outstanding Work</label>
-                            {item.work ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onUpdateItem(
-                                    currentSite,
-                                    unitName,
-                                    floorName,
-                                    realIndex,
-                                    "work",
-                                    ""
-                                  )
-                                }
-                                className="text-[10px] font-semibold text-slate-400 hover:text-rose-600 transition-colors"
-                              >
-                                Clear
-                              </button>
-                            ) : null}
-                          </div>
-                          <DebouncedTextarea
-                            rows={2}
-                            value={item.work}
-                            onCommit={(val) =>
-                              onUpdateItem(
-                                currentSite,
-                                unitName,
-                                floorName,
-                                realIndex,
-                                "work",
-                                val
-                              )
-                            }
-                            className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-900 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 transition-all placeholder:text-slate-400"
-                            placeholder="Type work description..."
-                          />
-                        </div>
-                      </div>
-
-                      {/* Unit, Floor & Trade Row */}
-                      <div className="grid grid-cols-3 gap-2 text-xs">
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-slate-400">Unit</label>
-                          <select
-                            value={unitName}
-                            onChange={(e) =>
-                              onMoveItemUnit &&
-                              onMoveItemUnit(
-                                currentSite,
-                                unitName,
-                                e.target.value,
-                                floorName,
-                                realIndex
-                              )
-                            }
-                            className="w-full p-1.5 border border-slate-200 rounded-lg bg-slate-50 font-semibold"
-                          >
-                            {availableUnits.map((u) => (
-                              <option key={u} value={u}>{u}</option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-slate-400">Floor</label>
-                          <select
-                            value={floorName}
-                            onChange={(e) =>
-                              onMoveItemFloor &&
-                              onMoveItemFloor(
-                                currentSite,
-                                unitName,
-                                floorName,
-                                e.target.value,
-                                realIndex
-                              )
-                            }
-                            className="w-full p-1.5 border border-slate-200 rounded-lg bg-slate-50 font-semibold"
-                          >
-                            {floorOptions.map((f) => (
-                              <option key={f} value={f}>{f}</option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-slate-400">Trade</label>
-                          <DebouncedInput
-                            type="text"
-                            value={item.trade}
-                            onCommit={(val) =>
-                              onUpdateItem(
-                                currentSite,
-                                unitName,
-                                floorName,
-                                realIndex,
-                                "trade",
-                                val
-                              )
-                            }
-                            className="w-full p-1.5 bg-slate-50 border border-slate-200 rounded-lg font-medium"
-                          />
-                        </div>
-                      </div>
-
-                      {/* Comments / Notes */}
-                      <div>
-                        {item.notes && !isEditingNote ? (
-                          <div
-                            onClick={() => setEditingNoteKey(rowKey)}
-                            className="bg-amber-50 border border-amber-200 rounded-lg p-2 text-xs text-amber-900 flex items-center justify-between cursor-pointer"
-                          >
-                            <span className="italic flex items-center gap-1.5">
-                              <MessageSquare className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              "{item.notes}"
+                      {/* Read-First Content Body (Zero Accidental Keyboard Popups While Scrolling) */}
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
+                            {unitName} · {floorName}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700">
+                            {item.trade || "General"}
+                          </span>
+                          {item.updatedAt && (
+                            <span className="ml-auto text-slate-400 font-normal">
+                              {formatDate(item.updatedAt)}
                             </span>
-                            <span className="text-[10px] text-amber-700 font-bold underline">Edit</span>
+                          )}
+                        </div>
+
+                        <h4 className="text-sm font-bold text-slate-900 leading-snug">
+                          {item.area || <span className="text-slate-400 italic font-normal">No area specified</span>}
+                        </h4>
+
+                        <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words">
+                          {item.work || <span className="text-slate-400 italic">No work description</span>}
+                        </p>
+
+                        {item.notes && (
+                          <div className="mt-1.5 px-2.5 py-2 rounded-lg bg-amber-50/90 border border-amber-200 text-xs text-amber-950 flex items-start gap-1.5">
+                            <MessageSquare className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                            <span className="leading-snug">{item.notes}</span>
                           </div>
-                        ) : isEditingNote ? (
-                          <div className="bg-amber-50 p-2 rounded-lg border border-amber-300 space-y-1.5">
-                            <div className="flex items-center justify-between text-xs font-bold text-amber-900">
-                              <span>Comments / Notes:</span>
-                              <button onClick={() => setEditingNoteKey(null)} className="p-0.5">
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                            <DebouncedInput
-                              type="text"
-                              value={item.notes || ""}
-                              autoFocus
-                              onCommit={(val) =>
-                                onUpdateItem(
+                        )}
+                      </div>
+
+                      {/* Photo Thumbnail Preview Strip (Tapping opens Photo Modal) */}
+                      {photoCount > 0 && (
+                        <div className="flex items-center gap-2 pt-0.5 overflow-x-auto no-scrollbar">
+                          {item.photos!.slice(0, 4).map((pUrl, pIdx) => (
+                            <button
+                              key={pIdx}
+                              type="button"
+                              onClick={() =>
+                                onOpenPhotos(
                                   currentSite,
                                   unitName,
                                   floorName,
                                   realIndex,
-                                  "notes",
-                                  val
+                                  item
                                 )
                               }
-                              placeholder="Type comment or note..."
-                              className="w-full p-1.5 bg-white border border-amber-200 rounded text-xs"
-                            />
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => setEditingNoteKey(rowKey)}
-                            className="text-xs text-slate-500 hover:text-indigo-600 flex items-center gap-1 py-1"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                            <span>+ Add Comment / Note</span>
-                          </button>
-                        )}
-                      </div>
+                              className="w-12 h-12 rounded-lg overflow-hidden border border-slate-200 shrink-0 cursor-pointer"
+                            >
+                              <img
+                                src={pUrl}
+                                alt={`Photo ${pIdx + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
-                      {/* Bottom Mobile Action Buttons */}
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                      {/* Clean Bottom Card Actions: Edit, Photos, Delete */}
+                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
                         <button
+                          type="button"
+                          onClick={() => {
+                            if (onEditItem) {
+                              onEditItem(currentSite, unitName, floorName, realIndex, item);
+                            }
+                          }}
+                          className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer min-h-[42px]"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>Edit</span>
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() =>
                             onOpenPhotos(
                               currentSite,
@@ -1621,43 +1494,27 @@ export const WorkTable: React.FC<WorkTableProps> = ({
                               item
                             )
                           }
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 ${
-                            item.photos && item.photos.length > 0
-                              ? "bg-indigo-50 text-indigo-700 border-indigo-300"
-                              : "bg-slate-50 text-slate-700 border-slate-200"
+                          className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold border cursor-pointer min-h-[42px] ${
+                            photoCount > 0
+                              ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                              : "bg-white text-slate-700 border-slate-200"
                           }`}
                         >
-                          <Camera className="w-4 h-4 text-indigo-600" />
-                          <span>Photos ({item.photos?.length || 0})</span>
+                          <Camera className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>Photos ({photoCount})</span>
                         </button>
 
-                        <div className="flex items-center gap-1">
-                          {onDuplicateItem && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!cooldownRef.current.acquire(`dup:${item.id || rowKey}`, 500)) return;
-                                onDuplicateItem(currentSite, unitName, floorName, realIndex);
-                              }}
-                              className="p-2 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
-                              title="Duplicate row"
-                            >
-                              <Copy className="w-4 h-4" />
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!cooldownRef.current.acquire(`del:${item.id || rowKey}`, 500)) return;
-                              onRemoveItem(currentSite, unitName, floorName, realIndex);
-                            }}
-                            className="p-2 text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg transition-colors cursor-pointer"
-                            title="Remove row"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!cooldownRef.current.acquire(`del:${item.id || rowKey}`, 500)) return;
+                            onRemoveItem(currentSite, unitName, floorName, realIndex);
+                          }}
+                          className="flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl text-rose-600 bg-rose-50 hover:bg-rose-100 text-xs font-bold cursor-pointer min-h-[42px]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
                       </div>
                     </div>
                   );
@@ -1715,7 +1572,7 @@ export const WorkTable: React.FC<WorkTableProps> = ({
 
       {/* Floating Sticky Batch Actions Toolbar Dock (Shown when 1 or more items are selected) */}
       {selectedCount > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-4xl w-[94%] sm:w-auto bg-slate-900/95 backdrop-blur-md text-white border border-slate-700/90 shadow-2xl rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between sm:justify-center gap-2.5 sm:gap-3.5 animate-in fade-in slide-in-from-bottom-5 duration-200">
+        <div className="fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-4xl w-[94%] sm:w-auto bg-slate-900/95 backdrop-blur-md text-white border border-slate-700/90 shadow-2xl rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between sm:justify-center gap-2.5 sm:gap-3.5 animate-in fade-in slide-in-from-bottom-5 duration-200">
           <div className="flex items-center gap-2 border-r border-slate-700 pr-3">
             <span className="w-6 h-6 rounded-full bg-indigo-600 text-white font-black text-xs flex items-center justify-center">
               {selectedCount}

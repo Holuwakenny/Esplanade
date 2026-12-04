@@ -375,6 +375,47 @@ function mergePhotos(remotePhotos?: string[], localPhotos?: string[]): string[] 
 }
 
 /**
+ * Ensure every work item across all sites/units/floors has a stable unique ID
+ * so editing Area or Work never causes duplicate entries during cloud merges.
+ */
+export function ensureWorkItemIds(sitesData: SitesMap): SitesMap {
+  if (!sitesData || typeof sitesData !== "object") return {};
+  const result: SitesMap = {};
+  for (const [siteName, siteVal] of Object.entries(sitesData)) {
+    if (!siteVal || typeof siteVal !== "object") continue;
+    const nextSite: any = {};
+    for (const [unitName, unitVal] of Object.entries(siteVal)) {
+      if (unitName.startsWith("_")) {
+        nextSite[unitName] = unitVal;
+        continue;
+      }
+      if (!unitVal || typeof unitVal !== "object") continue;
+      const nextUnit: any = {};
+      for (const [floorName, items] of Object.entries(unitVal as Record<string, any>)) {
+        if (!Array.isArray(items)) {
+          nextUnit[floorName] = items;
+          continue;
+        }
+        const seenIds = new Set<string>();
+        nextUnit[floorName] = items.map((item: any, idx: number) => {
+          if (!item || typeof item !== "object") return item;
+          let itemId = typeof item.id === "string" && item.id.trim() ? item.id.trim() : "";
+          if (!itemId || seenIds.has(itemId)) {
+            const safePrefix = `${siteName}_${unitName}_${floorName}_${idx}`.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 28);
+            itemId = `itm-${safePrefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+          }
+          seenIds.add(itemId);
+          return item.id === itemId ? item : { ...item, id: itemId };
+        });
+      }
+      nextSite[unitName] = nextUnit;
+    }
+    result[siteName] = nextSite;
+  }
+  return result;
+}
+
+/**
  * Bidirectional smart merge of remote (cloud) and local (device) site maps.
  * Respects updatedAt timestamps AND honors deleted item tombstones so deletions
  * made on mobile or desktop sync cleanly instead of getting resurrected!
@@ -385,12 +426,14 @@ export function mergeSitesMaps(
   deletedTombstones?: Record<string, number>,
   preferRemoteNewer: boolean = true
 ): SitesMap {
-  if (!remote || Object.keys(remote).length === 0) return local || {};
-  if (!local || Object.keys(local).length === 0) return remote || {};
+  if (!remote || Object.keys(remote).length === 0) return ensureWorkItemIds(local || {});
+  if (!local || Object.keys(local).length === 0) return ensureWorkItemIds(remote || {});
 
+  const safeRemote = ensureWorkItemIds(remote);
+  const safeLocal = ensureWorkItemIds(local);
   const tombstones = deletedTombstones || loadTombstones(DELETED_ITEMS_KEY);
   const deletedSites = loadTombstones(DELETED_SITES_KEY);
-  const merged: SitesMap = { ...remote };
+  const merged: SitesMap = { ...safeRemote };
 
   // Remove any site explicitly deleted locally unless recreated later
   for (const siteName of Object.keys(merged)) {
@@ -399,17 +442,17 @@ export function mergeSitesMaps(
     }
   }
 
-  for (const siteName of Object.keys(local)) {
+  for (const siteName of Object.keys(safeLocal)) {
     if (!merged[siteName]) {
       // Only restore local-only site if it wasn't deleted intentionally
       if (!deletedSites[siteName]) {
-        merged[siteName] = local[siteName];
+        merged[siteName] = safeLocal[siteName];
       }
       continue;
     }
 
     const remoteSiteData = merged[siteName] || {};
-    const localSiteData = local[siteName] || {};
+    const localSiteData = safeLocal[siteName] || {};
     const mergedSiteData: any = { ...remoteSiteData };
 
     for (const unitName of Object.keys(localSiteData)) {
@@ -813,7 +856,7 @@ export function subscribeToFirestore(
             }
           });
 
-          if (Object.keys(remoteMap).length > 0 && (hasRemoteChangeFromOtherDevice || querySnapshot.metadata.fromCache === false)) {
+          if (Object.keys(remoteMap).length > 0 && hasRemoteChangeFromOtherDevice) {
             onSitesUpdate(remoteMap, mergedTombstones);
             updateStatus({
               isOnline: true,

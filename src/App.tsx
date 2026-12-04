@@ -3,7 +3,6 @@ import {
   ListChecks,
   Sparkles,
   TrendingUp,
-  Plus,
   Camera,
   AlertOctagon,
   FileText,
@@ -22,7 +21,7 @@ import { ProgressionPaceView } from "./components/ProgressionPaceView";
 import { WorksWithPicturesView } from "./components/WorksWithPicturesView";
 import { SnagsView } from "./components/SnagsView";
 import { SimpleDailyReportView } from "./components/SimpleDailyReportView";
-import { AddWorkModal } from "./components/AddWorkModal";
+import { AddWorkModal, EditingWorkTarget } from "./components/AddWorkModal";
 import { TradeAnalyticsModal } from "./components/TradeAnalyticsModal";
 import { ManageUnitsModal } from "./components/ManageUnitsModal";
 import { ManageSitesModal } from "./components/ManageSitesModal";
@@ -41,6 +40,7 @@ import {
   getCachedSitesDataAsync,
   saveToLocalCache,
   mergeSitesMaps,
+  ensureWorkItemIds,
   computeSitesFingerprint,
   flushOfflineQueue,
   pullLatestFromFirestore,
@@ -118,12 +118,12 @@ export default function App() {
   const [sitesData, setSitesData] = useState<SitesMap>(() => {
     const cached = getCachedSitesData();
     if (cached && Object.keys(cached).length > 0) {
-      return cached;
+      return ensureWorkItemIds(cached);
     }
-    return {
+    return ensureWorkItemIds({
       "Esplanade 6": createEsplanade6Template(),
       "EGC3": createEGC3Template(),
-    };
+    });
   });
   const [currentSite, setCurrentSite] = useState<string>("Esplanade 6");
   const [summary, setSummary] = useState<TrackerSummary>(DEFAULT_SUMMARY);
@@ -179,6 +179,7 @@ export default function App() {
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingWorkItem, setEditingWorkItem] = useState<EditingWorkTarget | null>(null);
   const [isManageUnitsModalOpen, setIsManageUnitsModalOpen] = useState(false);
   const [isManageSitesModalOpen, setIsManageSitesModalOpen] = useState(false);
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false);
@@ -448,7 +449,7 @@ export default function App() {
         const serverData = json.data;
         if (serverData && typeof serverData === "object" && Object.keys(serverData).length > 0) {
           const cached = getCachedSitesData();
-          const merged = mergeSitesMaps(cached || sitesDataRef.current, serverData);
+          const merged = ensureWorkItemIds(mergeSitesMaps(cached || sitesDataRef.current, serverData));
           const nextFp = computeSitesFingerprint(merged);
           if (nextFp !== sitesFingerprintRef.current) {
             sitesDataRef.current = merged;
@@ -895,7 +896,7 @@ export default function App() {
     });
   };
 
-  // Add work item to specific site (with optional attached task photos)
+  // Add work item to specific site (with optional attached task photos and strict dedup)
   const handleAddWork = (
     siteName: string,
     unit: string,
@@ -908,26 +909,39 @@ export default function App() {
     notes: string,
     photos?: string[]
   ) => {
-    const dedupKey = `addWork:${siteName}:${unit}:${floor}:${area.trim().toLowerCase()}:${work.trim().toLowerCase()}`;
-    if (!actionCooldownRef.current.acquire(dedupKey, 700)) return;
+    const normArea = area.trim().toLowerCase();
+    const normWork = work.trim().toLowerCase();
+    const dedupKey = `addWork:${siteName}:${unit}:${floor}:${normArea}:${normWork}`;
+    if (!actionCooldownRef.current.acquire(dedupKey, 2500)) return;
 
-    const newId = `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const latestSites = sitesDataRef.current;
+    const siteObj = latestSites[siteName] || {};
+    const unitObj = siteObj[unit] || {};
+    const existingFloorList = unitObj[floor] || [];
+
+    const nowMs = Date.now();
+    const hasRecentDuplicate = existingFloorList.some((existing) => {
+      const sameArea = (existing.area || "").trim().toLowerCase() === normArea;
+      const sameWork = (existing.work || "").trim().toLowerCase() === normWork;
+      const updatedMs = existing.updatedAt ? Date.parse(existing.updatedAt) || 0 : 0;
+      return sameArea && sameWork && nowMs - updatedMs < 6000;
+    });
+    if (hasRecentDuplicate) return;
+
+    const newId = `item-${nowMs}-${Math.random().toString(36).slice(2, 6)}`;
     const newItem: WorkItem = {
       id: newId,
-      area,
-      work,
+      area: area.trim(),
+      work: work.trim(),
       trade,
       status,
       priority,
       notes,
       photos: photos && photos.length > 0 ? photos : undefined,
-      updatedAt: new Date().toISOString(),
+      updatedAt: new Date(nowMs).toISOString(),
     };
 
-    const latestSites = sitesDataRef.current;
-    const siteObj = latestSites[siteName] || {};
-    const unitObj = siteObj[unit] || {};
-    const floorList = [newItem, ...(unitObj[floor] || [])];
+    const floorList = [newItem, ...existingFloorList];
 
     const newSitesMap: SitesMap = {
       ...latestSites,
@@ -942,6 +956,106 @@ export default function App() {
     pinNewItemId(newId);
     persistAllSites(newSitesMap, siteName, 0, siteName);
     showToast(`Added work item to ${siteName} · ${unit}`, "success");
+  };
+
+  // Edit existing work item cleanly via modal (prevents mobile mid-typing issues and duplicate sync rows)
+  const handleEditWorkItem = (
+    original: EditingWorkTarget,
+    updated: {
+      siteName: string;
+      unit: string;
+      floor: string;
+      area: string;
+      work: string;
+      trade: string;
+      status: WorkStatus;
+      priority: WorkPriority;
+      notes: string;
+      photos?: string[];
+    }
+  ) => {
+    const latestSites = sitesDataRef.current;
+    const origSiteObj = latestSites[original.siteName];
+    const origFloorList = origSiteObj?.[original.unit]?.[original.floor] || [];
+    const matchIndex = original.item.id
+      ? origFloorList.findIndex((it) => it.id === original.item.id)
+      : original.index;
+    const resolvedIdx = matchIndex >= 0 ? matchIndex : original.index;
+    const existingItem = origFloorList[resolvedIdx] || original.item;
+
+    const stableId =
+      existingItem.id ||
+      `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const updatedItem: WorkItem = {
+      ...existingItem,
+      id: stableId,
+      area: updated.area,
+      work: updated.work,
+      trade: updated.trade,
+      status: updated.status,
+      priority: updated.priority,
+      notes: updated.notes,
+      photos: updated.photos,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const sameLocation =
+      original.siteName === updated.siteName &&
+      original.unit === updated.unit &&
+      original.floor === updated.floor;
+
+    let newSitesMap: SitesMap;
+    if (sameLocation && origSiteObj) {
+      const nextFloor = [...origFloorList];
+      if (resolvedIdx >= 0 && resolvedIdx < nextFloor.length) {
+        nextFloor[resolvedIdx] = updatedItem;
+      } else {
+        nextFloor.unshift(updatedItem);
+      }
+      newSitesMap = {
+        ...latestSites,
+        [updated.siteName]: {
+          ...origSiteObj,
+          [updated.unit]: {
+            ...(origSiteObj[updated.unit] || {}),
+            [updated.floor]: nextFloor,
+          },
+        },
+      };
+      persistAllSites(newSitesMap, updated.siteName, 0, updated.siteName);
+    } else {
+      const nextMap: SitesMap = { ...latestSites };
+      if (origSiteObj?.[original.unit]?.[original.floor]) {
+        const filteredOrigFloor = origFloorList.filter((_, i) => i !== resolvedIdx);
+        nextMap[original.siteName] = {
+          ...origSiteObj,
+          [original.unit]: {
+            ...origSiteObj[original.unit],
+            [original.floor]: filteredOrigFloor,
+          },
+        };
+      }
+      const targetSiteObj = nextMap[updated.siteName] || {};
+      const targetUnitObj = targetSiteObj[updated.unit] || {};
+      const targetFloorList = [updatedItem, ...(targetUnitObj[updated.floor] || [])];
+      nextMap[updated.siteName] = {
+        ...targetSiteObj,
+        [updated.unit]: {
+          ...targetUnitObj,
+          [updated.floor]: targetFloorList,
+        },
+      };
+      newSitesMap = nextMap;
+      persistAllSites(
+        newSitesMap,
+        updated.siteName,
+        0,
+        original.siteName === updated.siteName ? updated.siteName : undefined
+      );
+    }
+
+    showToast("Work item updated", "success");
   };
 
   // Quick add blank/template row
@@ -1667,6 +1781,9 @@ export default function App() {
               onAddQuickItem={handleAddQuickItem}
               onBatchCompleteFloor={handleBatchCompleteFloor}
               onOpenPhotos={handleOpenPhotos}
+              onEditItem={(siteName, unit, floor, index, item) =>
+                setEditingWorkItem({ siteName, unit, floor, index, item })
+              }
               onBatchUpdateStatus={handleBatchUpdateStatus}
               onBatchUpdatePriority={handleBatchUpdatePriority}
               onBatchDelete={handleBatchDeleteItems}
@@ -1871,13 +1988,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Simplified Mobile Bottom Navigation (5 Thumb-Reachable Actions) */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B1528]/95 backdrop-blur-md border-t border-slate-800 px-2 py-2 flex items-center justify-around text-slate-400 print:hidden shadow-2xl safe-area-bottom">
+      {/* Clean 5-Tab Mobile Bottom Navigation */}
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 h-[62px] bg-[#0B1528]/95 backdrop-blur-md border-t border-slate-800 px-1 flex items-center justify-around text-slate-400 print:hidden shadow-2xl safe-area-bottom">
         <button
           type="button"
           onClick={() => navigateToTab("works")}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer min-w-[54px] ${
-            mainViewTab === "works" ? "text-indigo-400 font-black" : "hover:text-slate-200"
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer min-w-[56px] min-h-[44px] ${
+            mainViewTab === "works" ? "text-indigo-400 font-bold" : "hover:text-slate-200"
           }`}
         >
           <ListChecks className="w-5 h-5" />
@@ -1887,40 +2004,24 @@ export default function App() {
         <button
           type="button"
           onClick={() => navigateToTab("snags")}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer relative min-w-[54px] ${
-            mainViewTab === "snags" ? "text-rose-400 font-black" : "hover:text-slate-200"
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer relative min-w-[56px] min-h-[44px] ${
+            mainViewTab === "snags" ? "text-rose-400 font-bold" : "hover:text-slate-200"
           }`}
         >
           <AlertOctagon className="w-5 h-5" />
           <span>Snags</span>
           {openSnagsCount > 0 && (
-            <span className="absolute -top-1 right-1 w-4 h-4 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center">
+            <span className="absolute top-0.5 right-2 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
               {openSnagsCount > 99 ? "99+" : openSnagsCount}
             </span>
           )}
         </button>
 
-        {/* Center Contextual + Action */}
-        <button
-          type="button"
-          onClick={() => {
-            if (mainViewTab === "snags") {
-              setSnagAddTrigger((n) => n + 1);
-            } else {
-              setIsAddModalOpen(true);
-            }
-          }}
-          className="flex flex-col items-center justify-center w-11 h-11 rounded-full bg-indigo-600 active:bg-indigo-700 text-white shadow-lg active:scale-95 transition-transform cursor-pointer -mt-5 border-2 border-[#0B1528]"
-          title={mainViewTab === "snags" ? "Record New Snag" : "Add Work Item"}
-        >
-          <Plus className="w-6 h-6" />
-        </button>
-
         <button
           type="button"
           onClick={() => navigateToTab("daily")}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer min-w-[54px] ${
-            mainViewTab === "daily" ? "text-[#D4AF37] font-black" : "hover:text-slate-200"
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer min-w-[56px] min-h-[44px] ${
+            mainViewTab === "daily" ? "text-[#D4AF37] font-bold" : "hover:text-slate-200"
           }`}
         >
           <FileText className="w-5 h-5" />
@@ -1929,10 +2030,21 @@ export default function App() {
 
         <button
           type="button"
+          onClick={() => navigateToTab("photos")}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer min-w-[56px] min-h-[44px] ${
+            mainViewTab === "photos" ? "text-amber-400 font-bold" : "hover:text-slate-200"
+          }`}
+        >
+          <Camera className="w-5 h-5" />
+          <span>Pictures</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setIsMobileMoreOpen(true)}
-          className={`flex flex-col items-center gap-1 text-[10px] font-bold transition-colors cursor-pointer min-w-[54px] ${
-            mainViewTab === "photos" || mainViewTab === "plans" || mainViewTab === "pace"
-              ? "text-emerald-400 font-black"
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors cursor-pointer min-w-[56px] min-h-[44px] ${
+            mainViewTab === "plans" || mainViewTab === "pace"
+              ? "text-emerald-400 font-bold"
               : "hover:text-slate-200"
           }`}
         >
@@ -1971,12 +2083,17 @@ export default function App() {
       />
 
       <AddWorkModal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        isOpen={isAddModalOpen || Boolean(editingWorkItem)}
+        onClose={() => {
+          setIsAddModalOpen(false);
+          setEditingWorkItem(null);
+        }}
         sites={sitesData}
         currentSite={currentSite}
         trades={tradesList}
+        editingItem={editingWorkItem}
         onAdd={handleAddWork}
+        onSaveEdit={handleEditWorkItem}
       />
 
       <TradeAnalyticsModal
